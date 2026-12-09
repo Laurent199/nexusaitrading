@@ -50,6 +50,12 @@ MODEL_STATUSES = tuple(
 )
 MAX_AGE_MIN = int(os.environ.get("EXECUTOR_MAX_AGE_MIN", "15"))
 MAX_VOLUME = float(os.environ.get("EXECUTOR_MAX_VOLUME", "0.5"))
+MIN_CONFIDENCE = float(os.environ.get("EXECUTOR_MIN_CONFIDENCE", "0.55"))
+# Live data shows >=0.75 confidence is miscalibrated (31% acc) — cap it.
+MAX_CONFIDENCE = float(os.environ.get("EXECUTOR_MAX_CONFIDENCE", "0.75"))
+TREND_FILTER = os.environ.get("EXECUTOR_TREND_FILTER", "true").lower() == "true"
+# Require N distinct models to agree on the same symbol/tf/direction
+MIN_MODELS = int(os.environ.get("EXECUTOR_MIN_MODELS", "1"))
 
 
 def _dsn() -> str:
@@ -90,7 +96,7 @@ async def candidate_predictions(conn: asyncpg.Connection) -> list[dict]:
         """
         SELECT p.id, p.direction, p.entry_reference, p.stop_loss,
                p.take_profit, p.probability_up, p.probability_down,
-               i.symbol, m.status AS model_status
+               p.timeframe, i.symbol, m.status AS model_status
         FROM predictions p
         JOIN instruments i ON i.id = p.instrument_id
         LEFT JOIN ai_models m ON m.id = p.model_id
@@ -108,6 +114,47 @@ async def candidate_predictions(conn: asyncpg.Connection) -> list[dict]:
         list(MODEL_STATUSES),
     )
     return [dict(r) for r in rows]
+
+
+async def trend_allows(conn: asyncpg.Connection, symbol: str, timeframe: str, side: str) -> bool:
+    """EMA-50 trend gate: BUY only above, SELL only below."""
+    import pandas as pd
+
+    rows = await conn.fetch(
+        """
+        SELECT mc.close
+        FROM market_candles mc
+        JOIN instruments i ON i.id = mc.instrument_id
+        WHERE i.symbol = $1 AND mc.timeframe = $2
+        ORDER BY mc.open_time DESC LIMIT 60
+        """,
+        symbol, timeframe,
+    )
+    if len(rows) < 50:
+        return True  # not enough data — don't block
+    closes = pd.Series([float(r["close"]) for r in reversed(rows)])
+    ema50 = float(closes.ewm(span=50, adjust=False).mean().iloc[-1])
+    last = float(closes.iloc[-1])
+    return last > ema50 if side == "BUY" else last < ema50
+
+
+async def model_consensus(conn: asyncpg.Connection, pred: dict) -> int:
+    """Distinct models (testing or active) agreeing on this signal recently."""
+    inst_id = await conn.fetchval("SELECT id FROM instruments WHERE symbol = $1", pred["symbol"])
+    if inst_id is None:
+        return 0
+    return await conn.fetchval(
+        """
+        SELECT COUNT(DISTINCT p2.model_id)
+        FROM predictions p2
+        JOIN ai_models m2 ON m2.id = p2.model_id
+        WHERE p2.instrument_id = $1 AND p2.timeframe = $2
+          AND p2.direction = $3 AND p2.status = 'active'
+          AND p2.generated_at > NOW() - interval '10 minutes'
+          AND m2.status IN ('testing', 'active')
+        """,
+        inst_id, pred["timeframe"], pred["direction"],
+    )
 
 
 async def daily_loss_breached(conn: asyncpg.Connection, account: dict, equity: float) -> bool:
@@ -154,6 +201,20 @@ async def execute_prediction(
     symbol = pred["symbol"]
     if symbol.upper().replace("/", "") in busy_symbols:
         return f"skip: position already open on {symbol}"
+
+    # Confidence band — live eval shows >=0.75 is miscalibrated
+    raw_p = pred["probability_up"] if pred["direction"] == "BUY" else pred["probability_down"]
+    p_dir = float(raw_p) if raw_p is not None else 0.0
+    if p_dir < MIN_CONFIDENCE or p_dir > MAX_CONFIDENCE:
+        return f"skip: confidence {p_dir:.2f} outside [{MIN_CONFIDENCE},{MAX_CONFIDENCE}]"
+
+    if TREND_FILTER and not await trend_allows(conn, symbol, pred["timeframe"], pred["direction"]):
+        return f"skip: trend filter ({pred['direction']} against EMA-50)"
+
+    if MIN_MODELS > 1:
+        n_models = await model_consensus(conn, pred)
+        if n_models < MIN_MODELS:
+            return f"skip: consensus {n_models}<{MIN_MODELS} models"
 
     account_info = await mt5_bridge.get_account()
     equity = float(account_info["equity"]) if account_info and account_info.get("equity") else 0.0
