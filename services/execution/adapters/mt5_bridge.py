@@ -81,6 +81,20 @@ async def get_spec(symbol: str, client: httpx.AsyncClient | None = None) -> dict
     return None
 
 
+async def get_position_deals(position_id: int, client: httpx.AsyncClient | None = None) -> list[dict]:
+    try:
+        if client is not None:
+            resp = await client.get(f"{settings.mt5_bridge_url}/deals/{position_id}")
+        else:
+            async with httpx.AsyncClient(timeout=15) as c:
+                resp = await c.get(f"{settings.mt5_bridge_url}/deals/{position_id}")
+        if resp.status_code == 200:
+            return resp.json().get("deals", [])
+    except httpx.HTTPError:
+        return []
+    return []
+
+
 async def get_account(client: httpx.AsyncClient | None = None) -> dict | None:
     try:
         if client is not None:

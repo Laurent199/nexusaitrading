@@ -308,6 +308,71 @@ async def spec(symbol: str):
     }
 
 
+@app.get("/deals/{position_id}")
+async def position_deals(position_id: int):
+    """All deals for one position — entry + exit(s). Used by reconciliation."""
+    _require_mt5()
+    offset = _server_offset_seconds()
+    rows = mt5.history_deals_get(position=position_id) or []
+    entry_map = {0: "IN", 1: "OUT", 2: "INOUT", 3: "OUT_BY"}
+    type_map = {0: "BUY", 1: "SELL"}
+    return {
+        "position_id": position_id,
+        "deals": [
+            {
+                "ticket": d.ticket,
+                "order": d.order,
+                "position_id": d.position_id,
+                "symbol": d.symbol,
+                "type": type_map.get(d.type, str(d.type)),
+                "entry": entry_map.get(d.entry, str(d.entry)),
+                "volume": d.volume,
+                "price": d.price,
+                "profit": d.profit,
+                "commission": d.commission,
+                "swap": d.swap,
+                "reason": d.reason,
+                "time": int(d.time - offset),
+            }
+            for d in rows
+        ],
+    }
+
+
+@app.get("/deals")
+async def deals(hours: int = 24 * 14):
+    """Recent deal history (entries + exits) for reconciliation."""
+    _require_mt5()
+    import datetime as _dt
+
+    date_to = _dt.datetime.utcnow()
+    date_from = date_to - _dt.timedelta(hours=hours)
+    offset = _server_offset_seconds()
+    rows = mt5.history_deals_get(date_from, date_to) or []
+    entry_map = {0: "IN", 1: "OUT", 2: "INOUT", 3: "OUT_BY"}
+    type_map = {0: "BUY", 1: "SELL"}
+    return {
+        "deals": [
+            {
+                "ticket": d.ticket,
+                "order": d.order,
+                "position_id": d.position_id,
+                "symbol": d.symbol,
+                "type": type_map.get(d.type, str(d.type)),
+                "entry": entry_map.get(d.entry, str(d.entry)),
+                "volume": d.volume,
+                "price": d.price,
+                "profit": d.profit,
+                "commission": d.commission,
+                "swap": d.swap,
+                "fee": getattr(d, "fee", 0.0),
+                "time": int(d.time - offset),
+            }
+            for d in rows
+        ]
+    }
+
+
 @app.get("/positions")
 async def positions():
     _require_mt5()
