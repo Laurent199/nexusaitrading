@@ -1,21 +1,27 @@
-"""MT5 candle collector.
+"""NEXUS market-data collector.
 
-Polls the MT5 bridge for recent candles, validates them, and upserts into
-Postgres `market_candles` (idempotent via the unique constraint).
+Polls a market-data provider, validates candles, and upserts into Postgres
+`market_candles` (idempotent via the unique constraint).
+
+Providers (env COLLECT_PROVIDER):
+    mt5          - local MT5 Python bridge (integrations/mt5/python_bridge)
+    twelve_data  - Twelve Data REST API (default until MT5 bridge exists)
 
 Run with the apps/api virtualenv (has httpx + asyncpg):
 
     cd apps/api
-    set -a && . ./.env && set +a        # Git Bash
     .venv/Scripts/python ../../services/market-data/collectors/collector.py
 
 Environment:
-    MT5_BRIDGE_URL   default http://localhost:9000
-    MT5_BRIDGE_TOKEN bridge bearer token (if set on the bridge)
-    DATABASE_URL     postgres(ql)://...  (asyncpg accepts postgresql://)
-    COLLECT_SYMBOLS  comma-separated, default EUR/USD,GBP/USD,XAU/USD
-    COLLECT_TIMEFRAMES comma-separated, default M1,M5,H1
-    COLLECT_INTERVAL seconds between cycles, default 60
+    COLLECT_PROVIDER     mt5 | twelve_data   (default twelve_data)
+    MT5_BRIDGE_URL       default http://localhost:9000
+    MT5_BRIDGE_TOKEN     bridge bearer token
+    TWELVE_DATA_API_KEY  required for twelve_data provider
+    DATABASE_URL         postgres(ql)://... (asyncpg accepts postgresql://)
+    COLLECT_SYMBOLS      comma-separated, default EUR/USD,GBP/USD,USD/JPY,XAU/USD
+    COLLECT_TIMEFRAMES   comma-separated, default M5,H1
+    COLLECT_INTERVAL     seconds between cycles, default 300
+    COLLECT_BACKFILL     bars per timeframe on first run, default 1000
 """
 
 import asyncio
@@ -26,13 +32,33 @@ from datetime import datetime, timezone
 import asyncpg
 import httpx
 
+PROVIDER = os.environ.get("COLLECT_PROVIDER", "twelve_data")
 BRIDGE_URL = os.environ.get("MT5_BRIDGE_URL", "http://localhost:9000").rstrip("/")
 BRIDGE_TOKEN = os.environ.get("MT5_BRIDGE_TOKEN", "")
+TD_API_KEY = os.environ.get("TWELVE_DATA_API_KEY", "")
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
-SYMBOLS = [s.strip() for s in os.environ.get("COLLECT_SYMBOLS", "EUR/USD,GBP/USD,XAU/USD").split(",")]
-TIMEFRAMES = [t.strip() for t in os.environ.get("COLLECT_TIMEFRAMES", "M1,M5,H1").split(",")]
-INTERVAL = int(os.environ.get("COLLECT_INTERVAL", "60"))
-CANDLES_PER_TF = {"M1": 120, "M5": 120, "M15": 120, "M30": 120, "H1": 200, "H4": 200, "D1": 300}
+SYMBOLS = [
+    s.strip()
+    for s in os.environ.get(
+        "COLLECT_SYMBOLS", "EUR/USD,GBP/USD,USD/JPY,XAU/USD"
+    ).split(",")
+]
+TIMEFRAMES = [
+    t.strip()
+    for t in os.environ.get("COLLECT_TIMEFRAMES", "M5,H1").split(",")
+]
+INTERVAL = int(os.environ.get("COLLECT_INTERVAL", "300"))
+BACKFILL = int(os.environ.get("COLLECT_BACKFILL", "1000"))
+
+TD_INTERVALS = {
+    "M1": "1min", "M5": "5min", "M15": "15min", "M30": "30min",
+    "H1": "1h", "H4": "4h", "D1": "1day",
+}
+TF_SECONDS = {
+    "M1": 60, "M5": 300, "M15": 900, "M30": 1800,
+    "H1": 3600, "H4": 14400, "D1": 86400,
+}
+SOURCE_NAME = "mt5-bridge" if PROVIDER == "mt5" else "twelve-data"
 
 HEADERS = {"Authorization": f"Bearer {BRIDGE_TOKEN}"} if BRIDGE_TOKEN else {}
 
@@ -45,11 +71,8 @@ ON CONFLICT (instrument_id, source_id, timeframe, open_time) DO NOTHING
 
 
 def validate_batch(candles: list[dict], timeframe: str) -> tuple[bool, list[str]]:
-    """Local copy of the validator logic (services aren't an importable package)."""
     issues = []
-    tf_seconds = {"M1": 60, "M5": 300, "M15": 900, "M30": 1800, "H1": 3600, "H4": 14400, "D1": 86400}.get(
-        timeframe.upper(), 300
-    )
+    tf_seconds = TF_SECONDS.get(timeframe.upper(), 300)
     candles = sorted(candles, key=lambda c: c["open_time"])
     if not candles:
         return False, ["empty batch"]
@@ -57,7 +80,7 @@ def validate_batch(candles: list[dict], timeframe: str) -> tuple[bool, list[str]
     if last_open.tzinfo is None:
         last_open = last_open.replace(tzinfo=timezone.utc)
     age = (datetime.now(timezone.utc) - last_open).total_seconds()
-    if age > 900 + tf_seconds:
+    if age > 900 + tf_seconds * 4:
         issues.append(f"stale: latest candle {int(age)}s old")
     prev = None
     for i, c in enumerate(candles):
@@ -70,29 +93,59 @@ def validate_batch(candles: list[dict], timeframe: str) -> tuple[bool, list[str]
     return (not issues, issues)
 
 
-async def fetch_candles(client: httpx.AsyncClient, symbol: str, tf: str) -> list[dict]:
+async def fetch_mt5(client: httpx.AsyncClient, symbol: str, tf: str, count: int) -> list[dict]:
     resp = await client.get(
         f"{BRIDGE_URL}/candles/{symbol}/{tf}",
-        params={"n": CANDLES_PER_TF.get(tf.upper(), 200)},
+        params={"n": count},
         headers=HEADERS,
     )
     resp.raise_for_status()
     return [
         {
             "open_time": datetime.fromtimestamp(c["time"], tz=timezone.utc),
-            "open": c["open"],
-            "high": c["high"],
-            "low": c["low"],
-            "close": c["close"],
+            "open": c["open"], "high": c["high"],
+            "low": c["low"], "close": c["close"],
             "tick_volume": c["tick_volume"],
         }
         for c in resp.json()["candles"]
     ]
 
 
+async def fetch_twelve_data(client: httpx.AsyncClient, symbol: str, tf: str, count: int) -> list[dict]:
+    interval = TD_INTERVALS.get(tf.upper())
+    if interval is None:
+        raise ValueError(f"Unsupported timeframe {tf}")
+    resp = await client.get(
+        "https://api.twelvedata.com/time_series",
+        params={
+            "symbol": symbol,
+            "interval": interval,
+            "outputsize": min(count, 5000),
+            "timezone": "UTC",
+            "apikey": TD_API_KEY,
+        },
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    if data.get("status") == "error":
+        raise RuntimeError(f"Twelve Data: {data.get('message')}")
+    return [
+        {
+            "open_time": datetime.fromisoformat(v["datetime"]).replace(tzinfo=timezone.utc),
+            "open": float(v["open"]), "high": float(v["high"]),
+            "low": float(v["low"]), "close": float(v["close"]),
+            "tick_volume": int(float(v.get("volume") or 0)),
+        }
+        for v in reversed(data.get("values", []))
+    ]
+
+
+FETCHERS = {"mt5": fetch_mt5, "twelve_data": fetch_twelve_data}
+
+
 async def resolve_ids(conn: asyncpg.Connection) -> dict:
     rows = await conn.fetch("SELECT id, symbol FROM instruments")
-    src = await conn.fetchrow("SELECT id FROM data_sources WHERE name = 'mt5-bridge'")
+    src = await conn.fetchrow("SELECT id FROM data_sources WHERE name = $1", SOURCE_NAME)
     return {
         "instruments": {r["symbol"]: r["id"] for r in rows},
         "source_id": src["id"] if src else None,
@@ -100,6 +153,7 @@ async def resolve_ids(conn: asyncpg.Connection) -> dict:
 
 
 async def cycle(client: httpx.AsyncClient, conn: asyncpg.Connection, ids: dict) -> None:
+    fetch = FETCHERS[PROVIDER]
     written = 0
     for symbol in SYMBOLS:
         inst_id = ids["instruments"].get(symbol)
@@ -108,29 +162,38 @@ async def cycle(client: httpx.AsyncClient, conn: asyncpg.Connection, ids: dict) 
             continue
         for tf in TIMEFRAMES:
             try:
-                candles = await fetch_candles(client, symbol, tf)
-            except Exception as e:  # bridge down / symbol missing on broker
+                candles = await fetch(client, symbol, tf, BACKFILL)
+            except Exception as e:
                 print(f"[warn] {symbol} {tf}: {e}")
                 continue
             ok, issues = validate_batch(candles, tf)
             if not ok:
                 print(f"[warn] {symbol} {tf} failed validation: {issues}")
                 continue
-            for c in candles:
-                await conn.execute(
-                    UPSERT_SQL,
-                    inst_id, ids["source_id"], tf.upper(), c["open_time"],
-                    c["open"], c["high"], c["low"], c["close"], c["tick_volume"],
-                )
-                written += 1
-    print(f"[{datetime.now(timezone.utc).isoformat()}] upserted {written} candles")
+            rows = [
+                (inst_id, ids["source_id"], tf.upper(), c["open_time"],
+                 c["open"], c["high"], c["low"], c["close"], c["tick_volume"])
+                for c in candles
+            ]
+            await conn.executemany(UPSERT_SQL, rows)
+            written += len(rows)
+    print(f"[{datetime.now(timezone.utc).isoformat()}] provider={PROVIDER} upserted {written} candles")
 
 
 async def main() -> None:
     if not DATABASE_URL:
         sys.exit("DATABASE_URL is not set")
+    if PROVIDER == "twelve_data" and not TD_API_KEY:
+        sys.exit("TWELVE_DATA_API_KEY is not set")
     conn = await asyncpg.connect(DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://"))
     ids = await resolve_ids(conn)
+    if ids["source_id"] is None:
+        await conn.execute(
+            "INSERT INTO data_sources (name, provider_type, configuration) VALUES ($1, 'external', '{}')",
+            SOURCE_NAME,
+        )
+        ids = await resolve_ids(conn)
+        print(f"registered data source '{SOURCE_NAME}'")
     async with httpx.AsyncClient(timeout=30) as client:
         while True:
             try:
