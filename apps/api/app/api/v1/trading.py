@@ -162,6 +162,17 @@ async def list_orders(user: User = Depends(get_current_user), db: AsyncSession =
     return orders
 
 
+@router.post("/close-all")
+async def close_all_positions(user: User = Depends(get_current_user)):
+    """Close every open broker position (panic / end-of-session control)."""
+    positions = await execution_client.mt5_bridge.get_positions()
+    results = []
+    for p in positions:
+        r = await execution_client.dispatch_close(p["ticket"])
+        results.append({"ticket": p["ticket"], "symbol": p["symbol"], "ok": r.ok})
+    return {"closed": results}
+
+
 @router.post("/close-position/{ticket}")
 async def close_broker_position(
     ticket: int,

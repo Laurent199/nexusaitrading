@@ -56,6 +56,12 @@ MAX_CONFIDENCE = float(os.environ.get("EXECUTOR_MAX_CONFIDENCE", "0.75"))
 TREND_FILTER = os.environ.get("EXECUTOR_TREND_FILTER", "true").lower() == "true"
 # Require N distinct models to agree on the same symbol/tf/direction
 MIN_MODELS = int(os.environ.get("EXECUTOR_MIN_MODELS", "1"))
+# Auto pair selection: only trade symbol+timeframe buckets whose live
+# evaluated directional accuracy clears these bars.
+MIN_ACCURACY = float(os.environ.get("EXECUTOR_MIN_ACCURACY", "0.55"))
+MIN_SAMPLES = int(os.environ.get("EXECUTOR_MIN_SAMPLES", "10"))
+# Automatic stop: pause an account after N consecutive losing trades.
+MAX_CONSEC_LOSSES = int(os.environ.get("EXECUTOR_MAX_CONSEC_LOSSES", "3"))
 
 
 def _dsn() -> str:
@@ -138,6 +144,42 @@ async def trend_allows(conn: asyncpg.Connection, symbol: str, timeframe: str, si
     return last > ema50 if side == "BUY" else last < ema50
 
 
+async def symbol_scores(conn: asyncpg.Connection) -> dict:
+    """Live directional accuracy per (symbol, timeframe) from evaluated predictions."""
+    rows = await conn.fetch(
+        """
+        SELECT i.symbol, p.timeframe,
+               COUNT(*) AS n,
+               AVG(CASE WHEN pr.directional_correct THEN 1.0 ELSE 0.0 END) AS acc
+        FROM prediction_results pr
+        JOIN predictions p ON p.id = pr.prediction_id
+        JOIN instruments i ON i.id = p.instrument_id
+        WHERE pr.directional_correct IS NOT NULL
+        GROUP BY i.symbol, p.timeframe
+        """
+    )
+    return {(r["symbol"], r["timeframe"]): (int(r["n"]), float(r["acc"])) for r in rows}
+
+
+async def consecutive_losses(conn: asyncpg.Connection, account_id) -> int:
+    rows = await conn.fetch(
+        """
+        SELECT t.profit_loss
+        FROM trades t JOIN orders o ON o.id = t.order_id
+        WHERE o.account_id = $1 AND t.profit_loss IS NOT NULL
+        ORDER BY t.closed_at DESC LIMIT $2
+        """,
+        account_id, MAX_CONSEC_LOSSES,
+    )
+    n = 0
+    for r in rows:
+        if float(r["profit_loss"]) < 0:
+            n += 1
+        else:
+            break
+    return n
+
+
 async def model_consensus(conn: asyncpg.Connection, pred: dict) -> int:
     """Distinct models (testing or active) agreeing on this signal recently."""
     inst_id = await conn.fetchval("SELECT id FROM instruments WHERE symbol = $1", pred["symbol"])
@@ -196,11 +238,21 @@ async def position_size(
 
 
 async def execute_prediction(
-    conn: asyncpg.Connection, pred: dict, account: dict, busy_symbols: set[str]
+    conn: asyncpg.Connection,
+    pred: dict,
+    account: dict,
+    busy_symbols: set[str],
+    scores: dict,
 ) -> str:
     symbol = pred["symbol"]
     if symbol.upper().replace("/", "") in busy_symbols:
         return f"skip: position already open on {symbol}"
+
+    # Auto pair selection: bucket must prove itself on live evaluated signals
+    score = scores.get((symbol, pred["timeframe"]))
+    if score is None or score[0] < MIN_SAMPLES or score[1] < MIN_ACCURACY:
+        n, acc = score if score else (0, 0.0)
+        return f"skip: {symbol} {pred['timeframe']} acc={acc:.0%} n={n} below gate"
 
     # Confidence band — live eval shows >=0.75 is miscalibrated
     raw_p = pred["probability_up"] if pred["direction"] == "BUY" else pred["probability_down"]
@@ -222,6 +274,8 @@ async def execute_prediction(
         return "skip: no equity"
     if await daily_loss_breached(conn, account, equity):
         return "skip: daily loss limit reached"
+    if MAX_CONSEC_LOSSES > 0 and await consecutive_losses(conn, account["account_id"]) >= MAX_CONSEC_LOSSES:
+        return f"skip: {MAX_CONSEC_LOSSES} consecutive losses — paused"
 
     open_count = len(busy_symbols)
     max_open = int(account.get("max_open_positions") or 3)
@@ -300,10 +354,11 @@ async def scan_once(conn: asyncpg.Connection) -> list[str]:
     if len(busy) >= max_open:
         return [f"gated: max_open_positions ({len(busy)}>={max_open})"]
 
+    scores = await symbol_scores(conn)
     for pred in preds:
         for account in accounts:
             try:
-                outcomes.append(await execute_prediction(conn, pred, account, busy))
+                outcomes.append(await execute_prediction(conn, pred, account, busy, scores))
                 if outcomes[-1].startswith("FILLED"):
                     busy.add(pred["symbol"].upper().replace("/", ""))
             except Exception as e:  # noqa: BLE001

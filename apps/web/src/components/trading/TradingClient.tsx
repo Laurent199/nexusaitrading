@@ -210,15 +210,29 @@ export default function TradingClient() {
         <h1 className="text-sm font-semibold uppercase tracking-widest text-nexus-muted">
           Trading
         </h1>
-        <button
-          onClick={async () => {
-            await api("/trading/kill-switch", { method: "POST" }).catch(() => {});
-            load();
-          }}
-          className="rounded border border-bear/50 px-3 py-1 text-xs font-semibold text-bear hover:bg-bear/10"
-        >
-          KILL SWITCH
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={async () => {
+              const r = await api<{ closed: { symbol: string }[] }>("/trading/close-all", {
+                method: "POST",
+              }).catch(() => null);
+              if (r) flash(`Closed ${r.closed.length} position(s)`);
+              load();
+            }}
+            className="rounded border border-amber/50 px-3 py-1 text-xs font-semibold text-amber hover:bg-amber/10"
+          >
+            CLOSE ALL
+          </button>
+          <button
+            onClick={async () => {
+              await api("/trading/kill-switch", { method: "POST" }).catch(() => {});
+              load();
+            }}
+            className="rounded border border-bear/50 px-3 py-1 text-xs font-semibold text-bear hover:bg-bear/10"
+          >
+            KILL SWITCH
+          </button>
+        </div>
       </div>
 
       {error && <p className="text-sm text-bear">{error}</p>}
