@@ -34,10 +34,14 @@ export default function Sidebar() {
 
   return (
     <aside className="flex h-full w-60 flex-col border-r border-nexus-border bg-nexus-panel">
-      <div className="border-b border-nexus-border px-4 py-4">
-        <div className="text-lg font-bold tracking-widest text-nexus-text">NEXUS</div>
-        <div className="text-[10px] uppercase tracking-[0.2em] text-nexus-muted">
-          Institutional Market Intelligence
+      <div className="flex items-center gap-3 border-b border-nexus-border px-4 py-4">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/icons/icon-192.png" alt="NEXUS" className="h-9 w-9 rounded-lg" />
+        <div>
+          <div className="text-lg font-bold tracking-widest text-nexus-text">NEXUS</div>
+          <div className="text-[10px] uppercase tracking-[0.2em] text-nexus-muted">
+            Institutional Market Intelligence
+          </div>
         </div>
       </div>
 
