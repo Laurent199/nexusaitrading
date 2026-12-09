@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+**/.next
+**/.venv
+**/venv
+**/__pycache__
+*.pyc
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+logs
+*.log
+apps/web/.next
