@@ -1,0 +1,24 @@
+from fastapi import APIRouter
+
+from app.api.v1 import (
+    accounts,
+    admin,
+    analysis,
+    assistant,
+    auth,
+    markets,
+    signals,
+    trading,
+    users,
+)
+
+api_router = APIRouter()
+api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
+api_router.include_router(users.router, prefix="/users", tags=["users"])
+api_router.include_router(markets.router, prefix="/markets", tags=["markets"])
+api_router.include_router(signals.router, prefix="/signals", tags=["signals"])
+api_router.include_router(analysis.router, prefix="/analysis", tags=["analysis"])
+api_router.include_router(assistant.router, prefix="/assistant", tags=["assistant"])
+api_router.include_router(trading.router, prefix="/trading", tags=["trading"])
+api_router.include_router(accounts.router, prefix="/accounts", tags=["accounts"])
+api_router.include_router(admin.router, prefix="/admin", tags=["admin"])

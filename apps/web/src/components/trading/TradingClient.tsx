@@ -1,0 +1,725 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { api, getToken } from "@/lib/api";
+
+interface TradingAccount {
+  id: string;
+  platform: string;
+  broker_name: string | null;
+  account_reference: string | null;
+  environment: string;
+  connection_status: string;
+  created_at: string;
+}
+
+interface ExecSettings {
+  account_id: string;
+  enabled: boolean;
+  max_risk_percent: number;
+  max_daily_loss_percent: number;
+  max_open_positions: number;
+  require_confirmation: boolean;
+}
+
+interface Order {
+  id: string;
+  symbol: string | null;
+  side: string;
+  volume: number;
+  order_type: string;
+  status: string;
+  created_at: string;
+}
+
+interface Position {
+  ticket: number;
+  symbol: string;
+  type: string;
+  volume: number;
+  price_open: number;
+  price_current: number;
+  profit: number;
+}
+
+interface Instrument {
+  id: string;
+  symbol: string;
+}
+
+interface AccountInfo {
+  login?: number;
+  server?: string;
+  name?: string;
+  currency?: string;
+  leverage?: number;
+  balance?: number;
+  credit?: number;
+  equity?: number;
+  margin?: number;
+  margin_free?: number;
+  margin_level?: number;
+  profit?: number;
+  trade_allowed?: boolean;
+}
+
+interface AccountSummary {
+  account: AccountInfo | null;
+  floating_pnl: number;
+  open_positions: number;
+  stats: {
+    closed_trades: number;
+    wins: number;
+    losses: number;
+    win_rate: number | null;
+    total_pnl: number;
+    today_pnl: number;
+  };
+  broker_stats: {
+    closed_trades: number;
+    wins: number;
+    losses: number;
+    win_rate: number | null;
+    total_pnl: number;
+  } | null;
+  bridge_reachable: boolean;
+}
+
+const STATUS_COLOR: Record<string, string> = {
+  filled: "text-bull",
+  closed: "text-nexus-muted",
+  rejected: "text-bear",
+  pending: "text-amber",
+  submitted: "text-amber",
+};
+
+const inputCls =
+  "w-full rounded border border-nexus-border bg-nexus-bg px-2 py-1.5 font-mono text-xs text-nexus-text outline-none focus:border-nexus-muted";
+const labelCls = "text-[10px] uppercase tracking-widest text-nexus-muted";
+
+export default function TradingClient() {
+  const [accounts, setAccounts] = useState<TradingAccount[]>([]);
+  const [settings, setSettings] = useState<Record<string, ExecSettings>>({});
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [positions, setPositions] = useState<Position[]>([]);
+  const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [summary, setSummary] = useState<AccountSummary | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [authed, setAuthed] = useState(false);
+
+  // connect form
+  const [broker, setBroker] = useState("");
+  const [login, setLogin] = useState("");
+  const [env, setEnv] = useState("demo");
+
+  // manual order form
+  const [orderAccount, setOrderAccount] = useState("");
+  const [orderSymbol, setOrderSymbol] = useState("");
+  const [orderSide, setOrderSide] = useState("BUY");
+  const [orderVol, setOrderVol] = useState("0.01");
+
+  const load = useCallback(() => {
+    if (!getToken()) return;
+    setAuthed(true);
+    api<TradingAccount[]>("/accounts")
+      .then(async (list) => {
+        setAccounts(list);
+        const map: Record<string, ExecSettings> = {};
+        await Promise.all(
+          list.map((a) =>
+            api<ExecSettings>(`/accounts/settings/${a.id}`)
+              .then((s) => (map[a.id] = s))
+              .catch(() => {}),
+          ),
+        );
+        setSettings(map);
+      })
+      .catch((e) => setError(e.message));
+    api<Order[]>("/trading/orders").then(setOrders).catch(() => {});
+    api<{ positions: Position[] }>("/trading/positions")
+      .then((d) => setPositions(d.positions))
+      .catch(() => {});
+    api<AccountSummary>("/trading/summary")
+      .then(setSummary)
+      .catch(() => {});
+    api<Instrument[]>("/markets")
+      .then((list) => {
+        setInstruments(list);
+        if (list.length && !orderSymbol) setOrderSymbol(list[0].symbol);
+      })
+      .catch(() => {});
+  }, [orderSymbol]);
+
+  useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!authed) return;
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, [authed, load]);
+
+  const flash = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(null), 4000);
+  };
+
+  const connect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await api("/accounts/connect", {
+        method: "POST",
+        body: JSON.stringify({
+          platform: "mt5",
+          broker_name: broker || null,
+          account_reference: login || null,
+          environment: env,
+        }),
+      });
+      setBroker("");
+      setLogin("");
+      flash("Account registered — click VERIFY to confirm the bridge session.");
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Connect failed");
+    }
+  };
+
+  const verify = async (id: string) => {
+    setError(null);
+    try {
+      const r = await api<{ balance: number; equity: number }>(
+        `/accounts/${id}/verify`,
+        { method: "POST" },
+      );
+      flash(`Connected — equity ${r.equity?.toFixed(2)} ${env.toUpperCase()}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Verify failed");
+    }
+    load();
+  };
+
+  const disconnect = async (id: string) => {
+    setError(null);
+    try {
+      await api(`/accounts/${id}`, { method: "DELETE" });
+      load();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Remove failed";
+      if (msg.includes("order(s)") && window.confirm(`${msg}\n\nDelete the order/trade history too?`)) {
+        try {
+          await api(`/accounts/${id}?force=true`, { method: "DELETE" });
+          load();
+          return;
+        } catch (err2) {
+          setError(err2 instanceof Error ? err2.message : "Remove failed");
+          return;
+        }
+      }
+      setError(msg);
+    }
+  };
+
+  const patchSetting = async (id: string, patch: Partial<ExecSettings>) => {
+    try {
+      await api(`/accounts/settings/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Settings save failed");
+    }
+  };
+
+  const placeManual = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const inst = instruments.find((i) => i.symbol === orderSymbol);
+    if (!inst || !orderAccount) return;
+    try {
+      const o = await api<Order>("/trading/execute", {
+        method: "POST",
+        body: JSON.stringify({
+          account_id: orderAccount,
+          instrument_id: inst.id,
+          side: orderSide,
+          volume: parseFloat(orderVol),
+          order_type: "market",
+          manual: true,
+        }),
+      });
+      flash(`Order ${o.status.toUpperCase()} — ${orderSide} ${orderVol} ${orderSymbol}`);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Order failed");
+    }
+  };
+
+  if (!authed) {
+    return (
+      <div className="rounded border border-nexus-border bg-nexus-panel p-6 text-sm text-nexus-muted">
+        <a href="/login" className="text-nexus-text underline">Sign in</a> to manage trading
+        accounts and automation.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-sm font-semibold uppercase tracking-widest text-nexus-muted">
+          Trading
+        </h1>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={async () => {
+              setError(null);
+              try {
+                const r = await api<{ closed: { symbol: string }[] }>("/trading/close-all", {
+                  method: "POST",
+                });
+                flash(`Closed ${r.closed.length} position(s)`);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Close all failed");
+              }
+              load();
+            }}
+            className="rounded border border-amber/50 px-3 py-1 text-xs font-semibold text-amber hover:bg-amber/10"
+          >
+            CLOSE ALL
+          </button>
+          <button
+            onClick={async () => {
+              await api("/trading/kill-switch", { method: "POST" }).catch(() => {});
+              load();
+            }}
+            className="rounded border border-bear/50 px-3 py-1 text-xs font-semibold text-bear hover:bg-bear/10"
+          >
+            KILL SWITCH
+          </button>
+        </div>
+      </div>
+
+      {error && <p className="text-sm text-bear">{error}</p>}
+      {notice && <p className="text-sm text-bull">{notice}</p>}
+
+      {/* MT5 account summary */}
+      {summary && (
+        <div className="rounded border border-nexus-border bg-nexus-panel p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <span className="text-[10px] uppercase tracking-widest text-nexus-muted">
+              MT5 Account {summary.account?.login ? `· ${summary.account.login}` : ""}
+            </span>
+            <span className="text-[10px] text-nexus-muted">
+              {summary.account?.server ?? ""} · {summary.account?.currency ?? ""} ·{" "}
+              {summary.account?.trade_allowed === false ? "trade disabled" : "trade allowed"}
+            </span>
+          </div>
+          {!summary.bridge_reachable || !summary.account ? (
+            <p className="text-sm text-nexus-muted">
+              MT5 bridge unreachable — account data unavailable.
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+                {(
+                  [
+                    ["Balance", summary.account.balance],
+                    ["Equity", summary.account.equity],
+                    ["Floating P/L", summary.floating_pnl],
+                    ["Margin", summary.account.margin],
+                    ["Free Margin", summary.account.margin_free],
+                    ["Margin Level", summary.account.margin_level != null ? `${summary.account.margin_level.toFixed(0)}%` : null],
+                    ["Total P/L", (summary.broker_stats ?? summary.stats).total_pnl],
+                    ["Today P/L", summary.stats.today_pnl],
+                  ] as [string, number | string | null | undefined][]
+                ).map(([label, value]) => {
+                  const num = typeof value === "number" ? value : null;
+                  const cls =
+                    label.includes("P/L") || label === "Equity"
+                      ? num == null
+                        ? "text-nexus-text"
+                        : num >= 0
+                          ? "text-bull"
+                          : "text-bear"
+                      : "text-nexus-text";
+                  return (
+                    <div key={label} className="rounded border border-nexus-border/60 bg-nexus-bg px-3 py-2">
+                      <div className="text-[9px] uppercase tracking-widest text-nexus-muted">{label}</div>
+                      <div className={`mt-0.5 font-mono text-sm ${cls}`}>
+                        {typeof value === "string"
+                          ? value
+                          : value == null
+                            ? "—"
+                            : label === "Margin Level"
+                              ? value
+                              : value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-4 border-t border-nexus-border/50 pt-3 font-mono text-xs text-nexus-muted">
+                {(() => {
+                  const s = summary.broker_stats ?? summary.stats;
+                  return (
+                    <>
+                      <span>
+                        {summary.broker_stats ? "Broker trades" : "Trades"}:{" "}
+                        <span className="text-nexus-text">{s.closed_trades}</span>
+                      </span>
+                      <span>
+                        Wins: <span className="text-bull">{s.wins}</span>
+                      </span>
+                      <span>
+                        Losses: <span className="text-bear">{s.losses}</span>
+                      </span>
+                      <span>
+                        Win rate:{" "}
+                        <span className="text-nexus-text">
+                          {s.win_rate != null ? `${(s.win_rate * 100).toFixed(1)}%` : "—"}
+                        </span>
+                      </span>
+                      <span>
+                        Realized P/L:{" "}
+                        <span className={s.total_pnl >= 0 ? "text-bull" : "text-bear"}>
+                          {s.total_pnl.toFixed(2)}
+                        </span>
+                      </span>
+                    </>
+                  );
+                })()}
+                <span>
+                  Today P/L:{" "}
+                  <span className={summary.stats.today_pnl >= 0 ? "text-bull" : "text-bear"}>
+                    {summary.stats.today_pnl.toFixed(2)}
+                  </span>
+                </span>
+                <span>
+                  Open positions:{" "}
+                  <span className="text-nexus-text">{summary.open_positions}</span>
+                </span>
+                {summary.account.leverage != null && (
+                  <span>
+                    Leverage: <span className="text-nexus-text">1:{summary.account.leverage}</span>
+                  </span>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Connect account */}
+      <div className="rounded border border-nexus-border bg-nexus-panel p-4">
+        <div className="mb-3 text-[10px] uppercase tracking-widest text-nexus-muted">
+          Connect MT5 Account
+        </div>
+        <form onSubmit={connect} className="grid gap-3 sm:grid-cols-4">
+          <div>
+            <label className={labelCls}>Broker</label>
+            <input value={broker} onChange={(e) => setBroker(e.target.value)} placeholder="MetaQuotes-Demo" className={inputCls} />
+          </div>
+          <div>
+            <label className={labelCls}>Account login</label>
+            <input value={login} onChange={(e) => setLogin(e.target.value)} placeholder="116891266" className={inputCls} />
+          </div>
+          <div>
+            <label className={labelCls}>Environment</label>
+            <select value={env} onChange={(e) => setEnv(e.target.value)} className={inputCls}>
+              <option value="demo">Demo</option>
+              <option value="live">Live</option>
+            </select>
+          </div>
+          <div className="flex items-end">
+            <button className="w-full rounded border border-nexus-border px-3 py-1.5 text-xs font-semibold text-nexus-text hover:border-bull">
+              CONNECT
+            </button>
+          </div>
+        </form>
+        <p className="mt-2 text-[11px] text-nexus-muted">
+          Execution runs through the local MT5 bridge — the terminal on the bridge
+          host must be logged into this account. Passwords are never stored here.
+        </p>
+      </div>
+
+      {/* Accounts + automation controls */}
+      <div className="rounded border border-nexus-border bg-nexus-panel p-4">
+        <div className="mb-3 text-[10px] uppercase tracking-widest text-nexus-muted">
+          Accounts &amp; Automation
+        </div>
+        {accounts.length === 0 ? (
+          <p className="text-sm text-nexus-muted">No accounts connected yet.</p>
+        ) : (
+          <ul className="space-y-3">
+            {accounts.map((a) => {
+              const s = settings[a.id];
+              return (
+                <li key={a.id} className="rounded border border-nexus-border p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-sm">
+                      {a.platform.toUpperCase()} · {a.broker_name ?? "—"} ·{" "}
+                      {a.account_reference ?? "—"} · {a.environment}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <span
+                        className={`text-xs ${
+                          a.connection_status === "connected"
+                            ? "text-bull"
+                            : a.connection_status === "mismatch"
+                              ? "text-bear"
+                              : "text-nexus-muted"
+                        }`}
+                      >
+                        {a.connection_status}
+                      </span>
+                      <button
+                        onClick={() => verify(a.id)}
+                        className="rounded border border-nexus-border px-2 py-0.5 text-[10px] text-nexus-muted hover:text-bull"
+                      >
+                        VERIFY
+                      </button>
+                      <button
+                        onClick={() => disconnect(a.id)}
+                        className="rounded border border-nexus-border px-2 py-0.5 text-[10px] text-nexus-muted hover:text-bear"
+                      >
+                        REMOVE
+                      </button>
+                    </span>
+                  </div>
+                  {s && (
+                    <div className="mt-3 grid gap-3 border-t border-nexus-border/50 pt-3 sm:grid-cols-5">
+                      <label className="flex items-center gap-2 text-xs text-nexus-text">
+                        <input
+                          type="checkbox"
+                          checked={s.enabled}
+                          onChange={(e) =>
+                            patchSetting(a.id, {
+                              enabled: e.target.checked,
+                              // Auto-trade requires no per-order confirmation
+                              require_confirmation: e.target.checked
+                                ? false
+                                : s.require_confirmation,
+                            })
+                          }
+                          className="accent-[#16A36A]"
+                        />
+                        Auto-trade
+                      </label>
+                      <label className="text-[10px] text-nexus-muted">
+                        Max risk %
+                        <input
+                          type="number"
+                          step="0.1"
+                          defaultValue={s.max_risk_percent}
+                          onBlur={(e) =>
+                            patchSetting(a.id, { max_risk_percent: parseFloat(e.target.value) })
+                          }
+                          className={inputCls}
+                        />
+                      </label>
+                      <label className="text-[10px] text-nexus-muted">
+                        Daily loss %
+                        <input
+                          type="number"
+                          step="0.1"
+                          defaultValue={s.max_daily_loss_percent}
+                          onBlur={(e) =>
+                            patchSetting(a.id, { max_daily_loss_percent: parseFloat(e.target.value) })
+                          }
+                          className={inputCls}
+                        />
+                      </label>
+                      <label className="text-[10px] text-nexus-muted">
+                        Max positions
+                        <input
+                          type="number"
+                          step="1"
+                          defaultValue={s.max_open_positions}
+                          onBlur={(e) =>
+                            patchSetting(a.id, { max_open_positions: parseInt(e.target.value) })
+                          }
+                          className={inputCls}
+                        />
+                      </label>
+                      <label className="flex items-center gap-2 text-xs text-nexus-text">
+                        <input
+                          type="checkbox"
+                          checked={s.require_confirmation}
+                          onChange={(e) =>
+                            patchSetting(a.id, { require_confirmation: e.target.checked })
+                          }
+                          className="accent-[#DC5353]"
+                        />
+                        Confirm req.
+                      </label>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      {/* Manual order ticket */}
+      <div className="rounded border border-nexus-border bg-nexus-panel p-4">
+        <div className="mb-3 text-[10px] uppercase tracking-widest text-nexus-muted">
+          Manual Order
+        </div>
+        <form onSubmit={placeManual} className="grid gap-3 sm:grid-cols-5">
+          <div>
+            <label className={labelCls}>Account</label>
+            <select value={orderAccount} onChange={(e) => setOrderAccount(e.target.value)} className={inputCls}>
+              <option value="">—</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.account_reference ?? a.id.slice(0, 8)} ({a.environment})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>Symbol</label>
+            <select value={orderSymbol} onChange={(e) => setOrderSymbol(e.target.value)} className={inputCls}>
+              {instruments.map((i) => (
+                <option key={i.id} value={i.symbol}>{i.symbol}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>Side</label>
+            <select value={orderSide} onChange={(e) => setOrderSide(e.target.value)} className={inputCls}>
+              <option value="BUY">BUY</option>
+              <option value="SELL">SELL</option>
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>Volume (lots)</label>
+            <input type="number" step="0.01" min="0.01" value={orderVol} onChange={(e) => setOrderVol(e.target.value)} className={inputCls} />
+          </div>
+          <div className="flex items-end gap-2">
+            <button className="flex-1 rounded bg-nexus-text py-1.5 text-xs font-semibold text-nexus-bg hover:opacity-90">
+              PLACE ORDER
+            </button>
+          </div>
+        </form>
+        <p className="mt-2 text-[11px] text-nexus-muted">
+          Manual orders bypass automation flags but still respect the daily loss
+          limit and are dispatched to the broker immediately.
+        </p>
+      </div>
+
+      {/* Open positions */}
+      <div className="rounded border border-nexus-border bg-nexus-panel p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <span className="text-[10px] uppercase tracking-widest text-nexus-muted">
+            Open Positions
+          </span>
+          <span className="text-[10px] text-nexus-muted">{positions.length} live</span>
+        </div>
+        {positions.length === 0 ? (
+          <p className="text-sm text-nexus-muted">No open positions at the broker.</p>
+        ) : (
+          <table className="w-full font-mono text-xs">
+            <thead>
+              <tr className="text-left text-nexus-muted">
+                <th className="pb-2">Symbol</th>
+                <th className="pb-2">Side</th>
+                <th className="pb-2 text-right">Vol</th>
+                <th className="pb-2 text-right">Open</th>
+                <th className="pb-2 text-right">Now</th>
+                <th className="pb-2 text-right">P/L</th>
+                <th className="pb-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {positions.map((p) => (
+                <tr key={p.ticket} className="border-t border-nexus-border/50">
+                  <td className="py-1.5">{p.symbol}</td>
+                  <td className={p.type === "BUY" ? "text-bull" : "text-bear"}>{p.type}</td>
+                  <td className="py-1.5 text-right">{p.volume}</td>
+                  <td className="py-1.5 text-right">{p.price_open}</td>
+                  <td className="py-1.5 text-right">{p.price_current}</td>
+                  <td className={`py-1.5 text-right ${p.profit >= 0 ? "text-bull" : "text-bear"}`}>
+                    {p.profit.toFixed(2)}
+                  </td>
+                  <td className="py-1.5 text-right">
+                    <button
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          await api(`/trading/close-position/${p.ticket}`, { method: "POST" });
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : "Close failed");
+                        }
+                        load();
+                      }}
+                      className="rounded border border-nexus-border px-2 py-0.5 text-[10px] text-nexus-muted hover:text-bear"
+                    >
+                      CLOSE
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* Order history */}
+      <div className="rounded border border-nexus-border bg-nexus-panel p-4">
+        <div className="mb-3 text-[10px] uppercase tracking-widest text-nexus-muted">
+          Order History
+        </div>
+        {orders.length === 0 ? (
+          <p className="text-sm text-nexus-muted">No orders yet.</p>
+        ) : (
+          <table className="w-full font-mono text-xs">
+            <thead>
+              <tr className="text-left text-nexus-muted">
+                <th className="pb-2">Time</th>
+                <th className="pb-2">Symbol</th>
+                <th className="pb-2">Side</th>
+                <th className="pb-2 text-right">Vol</th>
+                <th className="pb-2 text-right">Status</th>
+                <th className="pb-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {orders.map((o) => (
+                <tr key={o.id} className="border-t border-nexus-border/50">
+                  <td className="py-1.5 text-nexus-muted">
+                    {new Date(o.created_at).toLocaleString()}
+                  </td>
+                  <td>{o.symbol ?? "—"}</td>
+                  <td className={o.side === "BUY" ? "text-bull" : "text-bear"}>{o.side}</td>
+                  <td className="py-1.5 text-right">{o.volume}</td>
+                  <td className={`py-1.5 text-right ${STATUS_COLOR[o.status] ?? ""}`}>
+                    {o.status}
+                  </td>
+                  <td className="py-1.5 text-right">
+                    {o.status === "filled" && (
+                      <button
+                        onClick={async () => {
+                          setError(null);
+                          try {
+                            await api(`/trading/close/${o.id}`, { method: "POST" });
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : "Close failed");
+                          }
+                          load();
+                        }}
+                        className="rounded border border-nexus-border px-2 py-0.5 text-[10px] text-nexus-muted hover:text-bear"
+                      >
+                        CLOSE
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
