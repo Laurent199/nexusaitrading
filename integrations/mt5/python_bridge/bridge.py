@@ -161,6 +161,31 @@ async def health():
     }
 
 
+@app.get("/account")
+async def account():
+    """Full MT5 account state — balance, equity, margin, floating P/L."""
+    _require_mt5()
+    acc = mt5.account_info()
+    if acc is None:
+        raise HTTPException(503, "No account info")
+    return {
+        "login": acc.login,
+        "server": acc.server,
+        "name": acc.name,
+        "company": acc.company,
+        "currency": acc.currency,
+        "leverage": acc.leverage,
+        "balance": acc.balance,
+        "credit": acc.credit,
+        "equity": acc.equity,
+        "margin": acc.margin,
+        "margin_free": acc.margin_free,
+        "margin_level": acc.margin_level,
+        "profit": acc.profit,
+        "trade_allowed": bool(acc.trade_allowed),
+    }
+
+
 @app.get("/quote/{symbol}")
 async def quote(symbol: str):
     _require_mt5()
@@ -345,10 +370,16 @@ async def deals(hours: int = 24 * 14):
     _require_mt5()
     import datetime as _dt
 
-    date_to = _dt.datetime.utcnow()
-    date_from = date_to - _dt.timedelta(hours=hours)
     offset = _server_offset_seconds()
-    rows = mt5.history_deals_get(date_from, date_to) or []
+    # history_deals_get windows are unreliable across server/UTC frames —
+    # query a padded window and filter precisely on UTC epoch client-side.
+    server_now = _dt.datetime.utcnow() + _dt.timedelta(seconds=offset)
+    cutoff = _time.time() - hours * 3600
+    rows = mt5.history_deals_get(
+        server_now - _dt.timedelta(hours=hours + 48),
+        server_now + _dt.timedelta(hours=48),
+    ) or []
+    rows = [d for d in rows if int(d.time) - offset >= cutoff]
     entry_map = {0: "IN", 1: "OUT", 2: "INOUT", 3: "OUT_BY"}
     type_map = {0: "BUY", 1: "SELL"}
     return {

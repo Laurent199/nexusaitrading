@@ -16,12 +16,15 @@ Env:
     EXECUTOR_MODEL_STATUSES comma-separated ai_models.status allowed
                             (default "active" — conservative)
     EXECUTOR_MAX_AGE_MIN    ignore predictions older than this (default 15)
+    EXECUTOR_LOSS_COOLDOWN_MIN  pause this many minutes after N consecutive
+                            losses before auto-resuming (default 60)
 """
 
 import asyncio
 import os
 import sys
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import asyncpg
@@ -60,8 +63,10 @@ MIN_MODELS = int(os.environ.get("EXECUTOR_MIN_MODELS", "1"))
 # evaluated directional accuracy clears these bars.
 MIN_ACCURACY = float(os.environ.get("EXECUTOR_MIN_ACCURACY", "0.55"))
 MIN_SAMPLES = int(os.environ.get("EXECUTOR_MIN_SAMPLES", "10"))
-# Automatic stop: pause an account after N consecutive losing trades.
+# Pause an account after N consecutive losing trades; auto-resumes after
+# EXECUTOR_LOSS_COOLDOWN_MIN minutes measured from the latest loss.
 MAX_CONSEC_LOSSES = int(os.environ.get("EXECUTOR_MAX_CONSEC_LOSSES", "3"))
+LOSS_COOLDOWN_MIN = int(os.environ.get("EXECUTOR_LOSS_COOLDOWN_MIN", "60"))
 
 
 def _dsn() -> str:
@@ -161,10 +166,11 @@ async def symbol_scores(conn: asyncpg.Connection) -> dict:
     return {(r["symbol"], r["timeframe"]): (int(r["n"]), float(r["acc"])) for r in rows}
 
 
-async def consecutive_losses(conn: asyncpg.Connection, account_id) -> int:
+async def loss_pause_until(conn: asyncpg.Connection, account_id):
+    """Resume time after MAX_CONSEC_LOSSES straight losses, else None."""
     rows = await conn.fetch(
         """
-        SELECT t.profit_loss
+        SELECT t.profit_loss, t.closed_at
         FROM trades t JOIN orders o ON o.id = t.order_id
         WHERE o.account_id = $1 AND t.profit_loss IS NOT NULL
         ORDER BY t.closed_at DESC LIMIT $2
@@ -177,7 +183,12 @@ async def consecutive_losses(conn: asyncpg.Connection, account_id) -> int:
             n += 1
         else:
             break
-    return n
+    if n < MAX_CONSEC_LOSSES or not rows:
+        return None
+    last_loss_at = rows[0]["closed_at"]
+    if last_loss_at.tzinfo is None:
+        last_loss_at = last_loss_at.replace(tzinfo=timezone.utc)
+    return last_loss_at + timedelta(minutes=LOSS_COOLDOWN_MIN)
 
 
 async def model_consensus(conn: asyncpg.Connection, pred: dict) -> int:
@@ -249,9 +260,8 @@ async def execute_prediction(
         return f"skip: position already open on {symbol}"
 
     # Auto pair selection: bucket must prove itself on live evaluated signals
-    score = scores.get((symbol, pred["timeframe"]))
-    if score is None or score[0] < MIN_SAMPLES or score[1] < MIN_ACCURACY:
-        n, acc = score if score else (0, 0.0)
+    n, acc = scores.get((symbol, pred["timeframe"]), (0, 0.0))
+    if n < MIN_SAMPLES or acc < MIN_ACCURACY:
         return f"skip: {symbol} {pred['timeframe']} acc={acc:.0%} n={n} below gate"
 
     # Confidence band — live eval shows >=0.75 is miscalibrated
@@ -274,8 +284,10 @@ async def execute_prediction(
         return "skip: no equity"
     if await daily_loss_breached(conn, account, equity):
         return "skip: daily loss limit reached"
-    if MAX_CONSEC_LOSSES > 0 and await consecutive_losses(conn, account["account_id"]) >= MAX_CONSEC_LOSSES:
-        return f"skip: {MAX_CONSEC_LOSSES} consecutive losses — paused"
+    if MAX_CONSEC_LOSSES > 0:
+        resume_at = await loss_pause_until(conn, account["account_id"])
+        if resume_at and resume_at > datetime.now(timezone.utc):
+            return f"skip: {MAX_CONSEC_LOSSES} consecutive losses — paused until {resume_at:%H:%M} UTC"
 
     open_count = len(busy_symbols)
     max_open = int(account.get("max_open_positions") or 3)

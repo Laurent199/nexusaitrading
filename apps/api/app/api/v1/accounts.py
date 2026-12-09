@@ -1,12 +1,12 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_user, get_db
 from app.models import User
-from app.models.trading import ExecutionSetting, TradingAccount
+from app.models.trading import ExecutionSetting, Order, RiskEvent, Trade, TradingAccount
 from app.schemas.trading import (
     AccountConnect,
     AccountOut,
@@ -85,10 +85,31 @@ async def verify_account(
 @router.delete("/{account_id}", status_code=204)
 async def disconnect_account(
     account_id: uuid.UUID,
+    force: bool = False,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     account = await _get_owned_account(db, user, account_id)
+    order_count = await db.scalar(
+        select(func.count()).select_from(Order).where(Order.account_id == account_id)
+    )
+    if order_count and not force:
+        raise HTTPException(
+            409,
+            f"Account has {order_count} order(s) — pass ?force=true to also delete its order/trade history",
+        )
+    if order_count:
+        # Force removal: delete dependent rows first (orders -> trades).
+        order_ids = select(Order.id).where(Order.account_id == account_id)
+        await db.execute(delete(Trade).where(Trade.order_id.in_(order_ids)))
+        await db.execute(delete(Order).where(Order.account_id == account_id))
+    await db.execute(
+        delete(ExecutionSetting).where(ExecutionSetting.account_id == account_id)
+    )
+    await db.execute(
+        update(RiskEvent).where(RiskEvent.account_id == account_id).values(account_id=None)
+    )
+    await db.flush()
     await db.delete(account)
     await db.commit()
 

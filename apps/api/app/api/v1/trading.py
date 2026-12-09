@@ -184,6 +184,84 @@ async def close_broker_position(
     return {"detail": "Position closed", "ticket": ticket}
 
 
+@router.get("/summary")
+async def account_summary(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """MT5-style account snapshot: broker balance/equity/margin + trade stats."""
+    account_row = await db.scalar(
+        select(TradingAccount).where(TradingAccount.user_id == user.id).limit(1)
+    )
+    account_id = account_row.id if account_row else None
+
+    stats = {"closed_trades": 0, "wins": 0, "losses": 0, "win_rate": None,
+             "total_pnl": 0.0, "today_pnl": 0.0}
+    if account_id:
+        row = (
+            await db.execute(
+                select(
+                    func.count(),
+                    func.count().filter(Trade.profit_loss > 0),
+                    func.count().filter(Trade.profit_loss < 0),
+                    func.coalesce(func.sum(Trade.profit_loss), 0),
+                )
+                .select_from(Trade)
+                .join(Order, Order.id == Trade.order_id)
+                .where(Order.account_id == account_id, Trade.profit_loss.is_not(None))
+            )
+        ).one()
+        closed, wins, losses, pnl = row
+        day_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_pnl = await db.scalar(
+            select(func.coalesce(func.sum(Trade.profit_loss), 0))
+            .select_from(Trade)
+            .join(Order, Order.id == Trade.order_id)
+            .where(Order.account_id == account_id, Trade.closed_at >= day_start)
+        )
+        stats = {
+            "closed_trades": closed,
+            "wins": wins,
+            "losses": losses,
+            "win_rate": round(wins / closed, 4) if closed else None,
+            "total_pnl": round(float(pnl), 2),
+            "today_pnl": round(float(today_pnl or 0), 2),
+        }
+
+    broker = await execution_client.mt5_bridge.get_account()
+    positions = await execution_client.mt5_bridge.get_positions()
+    floating = round(sum(float(p.get("profit", 0)) for p in positions), 2)
+
+    # Broker-side history stats (MT5 deals), independent of DB trade rows
+    broker_stats = None
+    try:
+        deals = await execution_client.mt5_bridge.get_deals(hours=24 * 30)
+        out_deals = [d for d in deals if d.get("entry") in ("OUT", "OUT_BY", "INOUT")]
+        if out_deals:
+            pnls = [
+                float(d.get("profit", 0)) + float(d.get("commission", 0)) + float(d.get("swap", 0)) + float(d.get("fee", 0))
+                for d in out_deals
+            ]
+            wins = sum(1 for p in pnls if p > 0)
+            losses = sum(1 for p in pnls if p < 0)
+            closed = len(pnls)
+            broker_stats = {
+                "closed_trades": closed,
+                "wins": wins,
+                "losses": losses,
+                "win_rate": round(wins / closed, 4) if closed else None,
+                "total_pnl": round(sum(pnls), 2),
+            }
+    except Exception:
+        pass
+
+    return {
+        "account": broker,
+        "floating_pnl": floating,
+        "open_positions": len(positions),
+        "stats": stats,
+        "broker_stats": broker_stats,
+        "bridge_reachable": broker is not None,
+    }
+
+
 @router.get("/positions")
 async def positions(user: User = Depends(get_current_user)):
     try:
