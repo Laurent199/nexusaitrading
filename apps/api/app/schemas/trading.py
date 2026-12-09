@@ -51,6 +51,7 @@ class OrderRequest(BaseModel):
     prediction_id: uuid.UUID | None = None
     sl: float | None = None
     tp: float | None = None
+    manual: bool = False  # user-initiated order; bypasses automation flags
 
 
 class OrderOut(BaseModel):

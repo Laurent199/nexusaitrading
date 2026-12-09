@@ -67,10 +67,11 @@ async def enabled_accounts(conn: asyncpg.Connection) -> list[dict]:
         for r in await conn.fetch(
             """
             SELECT ta.id AS account_id, ta.user_id, es.max_risk_percent,
-                   es.max_open_positions
+                   es.max_daily_loss_percent, es.max_open_positions
             FROM execution_settings es
             JOIN trading_accounts ta ON ta.id = es.account_id
             WHERE es.enabled = TRUE AND ta.platform = 'mt5'
+              AND es.require_confirmation = FALSE
             """
         )
     ]
@@ -109,6 +110,23 @@ async def candidate_predictions(conn: asyncpg.Connection) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+async def daily_loss_breached(conn: asyncpg.Connection, account: dict, equity: float) -> bool:
+    """True if today's realized P/L already exceeds the account's daily loss cap."""
+    limit_pct = float(account.get("max_daily_loss_percent") or 0)
+    if limit_pct <= 0 or equity <= 0:
+        return False
+    pnl = await conn.fetchval(
+        """
+        SELECT COALESCE(SUM(t.profit_loss), 0)
+        FROM trades t JOIN orders o ON o.id = t.order_id
+        WHERE o.account_id = $1
+          AND t.closed_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')
+        """,
+        account["account_id"],
+    )
+    return float(pnl) <= -(equity * limit_pct / 100.0)
+
+
 async def position_size(
     symbol: str, entry: float, sl: float, risk_percent: float, equity: float
 ) -> float | None:
@@ -141,6 +159,8 @@ async def execute_prediction(
     equity = float(account_info["equity"]) if account_info and account_info.get("equity") else 0.0
     if equity <= 0:
         return "skip: no equity"
+    if await daily_loss_breached(conn, account, equity):
+        return "skip: daily loss limit reached"
 
     open_count = len(busy_symbols)
     max_open = int(account.get("max_open_positions") or 3)

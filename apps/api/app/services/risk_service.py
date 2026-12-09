@@ -23,7 +23,7 @@ def check_order_request(settings_row: ExecutionSetting | None, require_confirmat
         raise RiskRejection("Automated trading is disabled platform-wide")
     if settings_row is None or not settings_row.enabled:
         raise RiskRejection("Automated trading is not enabled for this account")
-    if settings.execution_mode == "confirmation" or (settings_row.require_confirmation and require_confirmation):
+    if settings.execution_mode == "confirmation" or settings_row.require_confirmation:
         raise RiskRejection("Execution mode requires manual confirmation")
     if settings.execution_mode == "manual":
         raise RiskRejection("Manual mode: orders must be placed by the user in their terminal")

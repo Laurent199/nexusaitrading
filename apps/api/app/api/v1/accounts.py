@@ -52,6 +52,36 @@ async def list_accounts(user: User = Depends(get_current_user), db: AsyncSession
     return list(result)
 
 
+@router.post("/{account_id}/verify")
+async def verify_account(
+    account_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Check the local MT5 bridge session matches this account's login."""
+    from app.services import execution_client
+
+    account = await _get_owned_account(db, user, account_id)
+    info = await execution_client.mt5_bridge.get_account()
+    if info is None:
+        account.connection_status = "disconnected"
+        await db.commit()
+        raise HTTPException(503, "MT5 bridge unreachable — is the bridge running and MT5 logged in?")
+    login = str(info.get("login") or "")
+    ref = (account.account_reference or "").strip()
+    if ref and login != ref:
+        account.connection_status = "mismatch"
+        await db.commit()
+        raise HTTPException(
+            409,
+            f"Bridge is logged into account {login}, not {ref}. Log the MT5 terminal into the right account.",
+        )
+    account.connection_status = "connected"
+    await db.commit()
+    return {"status": "connected", "login": login, "server": info.get("server"),
+            "balance": info.get("balance"), "equity": info.get("equity")}
+
+
 @router.delete("/{account_id}", status_code=204)
 async def disconnect_account(
     account_id: uuid.UUID,

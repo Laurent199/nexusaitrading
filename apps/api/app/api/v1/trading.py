@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_user, get_db
@@ -32,10 +32,35 @@ async def execute_order(
     exec_settings = await db.scalar(
         select(ExecutionSetting).where(ExecutionSetting.account_id == account.id)
     )
-    try:
-        check_order_request(exec_settings)
-    except RiskRejection as e:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, e.reason)
+    if not body.manual:
+        # Signal-driven order: full automation gates apply
+        try:
+            check_order_request(exec_settings)
+        except RiskRejection as e:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, e.reason)
+    else:
+        # User-initiated order: automation flags don't apply, but the
+        # account-level daily loss limit still does.
+        if exec_settings is None:
+            exec_settings = ExecutionSetting(account_id=account.id)
+
+    # Daily loss limit: realized P/L today vs equity * max_daily_loss_percent
+    daily_limit = float(exec_settings.max_daily_loss_percent or 0)
+    if daily_limit > 0:
+        day_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_pnl = await db.scalar(
+            select(func.coalesce(func.sum(Trade.profit_loss), 0))
+            .select_from(Trade)
+            .join(Order, Order.id == Trade.order_id)
+            .where(Order.account_id == account.id, Trade.closed_at >= day_start)
+        )
+        acct = await execution_client.mt5_bridge.get_account()
+        equity = float(acct["equity"]) if acct and acct.get("equity") else 0.0
+        if equity > 0 and float(today_pnl) <= -(equity * daily_limit / 100.0):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                f"Daily loss limit reached ({float(today_pnl):.2f} <= -{equity * daily_limit / 100:.2f})",
+            )
 
     order = Order(
         user_id=user.id,
