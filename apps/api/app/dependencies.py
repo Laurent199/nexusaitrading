@@ -23,12 +23,12 @@ async def get_current_user(token: str | None = Depends(oauth2_scheme), db: Async
     """Resolve the authenticated user from a bearer token."""
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
-    from app.services.auth_service import decode_access_token
+    from app.security import decode_access_token
 
     payload = decode_access_token(token)
     if payload is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token")
-    from app.models.user import User
+    from app.models import User
 
     user = await db.get(User, payload.get("sub"))
     if user is None or user.status != "active":
