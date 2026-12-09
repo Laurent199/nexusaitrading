@@ -491,7 +491,15 @@ export default function TradingClient() {
                         <input
                           type="checkbox"
                           checked={s.enabled}
-                          onChange={(e) => patchSetting(a.id, { enabled: e.target.checked })}
+                          onChange={(e) =>
+                            patchSetting(a.id, {
+                              enabled: e.target.checked,
+                              // Auto-trade requires no per-order confirmation
+                              require_confirmation: e.target.checked
+                                ? false
+                                : s.require_confirmation,
+                            })
+                          }
                           className="accent-[#16A36A]"
                         />
                         Auto-trade

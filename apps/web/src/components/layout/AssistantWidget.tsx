@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import Markdown from "@/components/Markdown";
 import type { Instrument } from "@/types";
 
 interface ChatMessage {
@@ -126,7 +127,11 @@ export default function AssistantWidget() {
                 <div className="mb-0.5 text-[9px] uppercase tracking-widest text-nexus-muted">
                   {m.role === "user" ? "You" : "Assistant"}
                 </div>
-                <div className="whitespace-pre-wrap">{m.content}</div>
+                {m.role === "assistant" ? (
+                  <Markdown content={m.content} />
+                ) : (
+                  <div className="whitespace-pre-wrap">{m.content}</div>
+                )}
               </div>
             ))}
             {sending && <p className="text-xs text-nexus-muted">Assistant is thinking…</p>}

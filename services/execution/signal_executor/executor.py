@@ -102,6 +102,11 @@ async def open_symbols() -> set[str]:
     return {p["symbol"].upper().replace("/", "") for p in positions}
 
 
+async def platform_symbols(conn: asyncpg.Connection) -> set[str]:
+    rows = await conn.fetch("SELECT symbol FROM instruments")
+    return {r["symbol"].upper().replace("/", "") for r in rows}
+
+
 async def candidate_predictions(conn: asyncpg.Connection) -> list[dict]:
     rows = await conn.fetch(
         """
@@ -254,6 +259,7 @@ async def execute_prediction(
     account: dict,
     busy_symbols: set[str],
     scores: dict,
+    open_count: int,
 ) -> str:
     symbol = pred["symbol"]
     if symbol.upper().replace("/", "") in busy_symbols:
@@ -289,7 +295,6 @@ async def execute_prediction(
         if resume_at and resume_at > datetime.now(timezone.utc):
             return f"skip: {MAX_CONSEC_LOSSES} consecutive losses — paused until {resume_at:%H:%M} UTC"
 
-    open_count = len(busy_symbols)
     max_open = int(account.get("max_open_positions") or 3)
     if open_count >= max_open:
         return f"skip: max_open_positions ({open_count}>={max_open})"
@@ -362,17 +367,36 @@ async def scan_once(conn: asyncpg.Connection) -> list[str]:
 
     outcomes = []
     busy = await open_symbols()
+    platform = await platform_symbols(conn)
+    # Only positions on platform-traded symbols count toward the cap —
+    # unrelated manual/EA positions on the same account must not block automation.
+    busy_platform = busy & platform
     max_open = max(int(a.get("max_open_positions") or 3) for a in accounts)
-    if len(busy) >= max_open:
-        return [f"gated: max_open_positions ({len(busy)}>={max_open})"]
+    if len(busy_platform) >= max_open:
+        return [f"gated: max_open_positions ({len(busy_platform)}>={max_open})"]
 
     scores = await symbol_scores(conn)
+    # Highest win-rate pairs first so proven buckets get the limited slots.
+    preds.sort(
+        key=lambda p: (
+            scores.get((p["symbol"], p["timeframe"]), (0, 0.0))[1],
+            scores.get((p["symbol"], p["timeframe"]), (0, 0.0))[0],
+        ),
+        reverse=True,
+    )
     for pred in preds:
         for account in accounts:
             try:
-                outcomes.append(await execute_prediction(conn, pred, account, busy, scores))
+                outcomes.append(
+                    await execute_prediction(
+                        conn, pred, account, busy, scores, len(busy_platform)
+                    )
+                )
                 if outcomes[-1].startswith("FILLED"):
-                    busy.add(pred["symbol"].upper().replace("/", ""))
+                    sym = pred["symbol"].upper().replace("/", "")
+                    busy.add(sym)
+                    if sym in platform:
+                        busy_platform.add(sym)
             except Exception as e:  # noqa: BLE001
                 outcomes.append(f"error {pred['symbol']}: {e}")
     return outcomes
