@@ -6,8 +6,8 @@ export default function MarketsPage() {
       <h1 className="text-sm font-semibold uppercase tracking-widest text-nexus-muted">Markets</h1>
       <MarketBrowser />
       <p className="text-xs text-nexus-muted">
-        Historical candles and tick data collection arrive with the market-data
-        engine in Sprint 2.
+        Live quotes stream from the MT5 bridge with Twelve Data as reference.
+        Candles collect continuously into the historical store.
       </p>
     </div>
   );

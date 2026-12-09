@@ -74,8 +74,9 @@ export default function SettingsClient() {
         </form>
       )}
       <div className="rounded border border-warn/40 bg-nexus-panel p-4 text-xs text-nexus-muted">
-        Risk settings (max daily loss, max exposure, automation mode) are
-        managed per trading account and arrive with Sprint 5.
+        Risk settings (max risk %, daily loss limit, max open positions,
+        confirmation mode) are managed per trading account under Trading →
+        account settings.
       </div>
     </div>
   );

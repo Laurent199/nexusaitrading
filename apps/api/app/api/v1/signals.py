@@ -72,9 +72,45 @@ async def performance(db: AsyncSession = Depends(get_db)):
             )
         ).one()
     except Exception:
-        return {"evaluated": 0, "directional_accuracy": None, "by_market": []}
+        return {"evaluated": 0, "directional_accuracy": None, "by_market": [], "trading": {}}
 
     total, correct = overall
+
+    # Realized trading stats from reconciled broker deals
+    trading = {}
+    try:
+        from app.models.trading import Trade
+
+        t = (
+            await db.execute(
+                select(
+                    func.count(),
+                    func.count().filter(Trade.profit_loss > 0),
+                    func.count().filter(Trade.profit_loss < 0),
+                    func.coalesce(func.sum(Trade.profit_loss), 0),
+                    func.coalesce(
+                        func.sum(Trade.profit_loss).filter(Trade.profit_loss > 0), 0
+                    ),
+                    func.coalesce(
+                        -func.sum(Trade.profit_loss).filter(Trade.profit_loss < 0), 0
+                    ),
+                ).where(Trade.profit_loss.is_not(None))
+            )
+        ).one()
+        closed, wins, losses, pnl, gross_win, gross_loss = t
+        trading = {
+            "closed_trades": closed,
+            "wins": wins,
+            "losses": losses,
+            "win_rate": round(wins / closed, 4) if closed else None,
+            "total_pnl": round(float(pnl), 2),
+            "profit_factor": round(float(gross_win) / float(gross_loss), 4)
+            if gross_loss
+            else None,
+        }
+    except Exception:
+        pass
+
     return {
         "evaluated": total,
         "directional_accuracy": round(correct / total, 4) if total else None,
@@ -87,6 +123,7 @@ async def performance(db: AsyncSession = Depends(get_db)):
             }
             for r in rows
         ],
+        "trading": trading,
     }
 
 

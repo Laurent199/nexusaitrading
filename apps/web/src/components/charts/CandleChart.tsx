@@ -45,7 +45,7 @@ export default function CandleChart({ candles }: { candles: Candle[] }) {
   if (candles.length === 0) {
     return (
       <div className="flex h-80 items-center justify-center rounded border border-nexus-border bg-nexus-panel text-sm text-nexus-muted">
-        No candle data — connect a market data source (Sprint 2)
+        No candle data for this market/timeframe yet
       </div>
     );
   }
