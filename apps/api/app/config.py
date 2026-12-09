@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     mt5_bridge_token: str = "change-me"
     external_feed_provider: str = "none"
     external_feed_api_key: str = ""
+    twelve_data_api_key: str = ""
 
     # Trading safety — master kill switch, must stay false until validated
     trading_enabled: bool = False
@@ -34,6 +35,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def effective_database_url(self) -> str:
+        return self.database_url or "postgresql+asyncpg://postgres:password@localhost:5432/nexus"
 
 
 @lru_cache

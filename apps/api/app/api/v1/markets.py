@@ -37,7 +37,9 @@ async def get_candles(
     instrument = await market_service.get_instrument_by_symbol(db, symbol)
     if instrument is None:
         raise HTTPException(404, "Instrument not found")
-    return await market_service.get_candles(db, instrument.id, timeframe, limit)
+    return await market_service.get_candles(
+        db, instrument.id, timeframe, limit, symbol=instrument.symbol
+    )
 
 
 @router.get("/{symbol}/quote", response_model=QuoteOut)

@@ -1,8 +1,8 @@
 """Signal service.
 
-Sprint 1: returns stored predictions from the DB. The AI engine produces
-predictions in Sprint 3; until then the signals endpoint exposes whatever
-the engine has written (initially nothing — placeholder only).
+Reads stored predictions from Postgres. Degrades to an empty list when the
+database is unreachable so the terminal still loads. The AI engine
+(Sprint 3) is the only writer of predictions.
 """
 
 import uuid
@@ -16,14 +16,17 @@ from app.schemas.signal import SignalOut
 
 
 async def latest_signals(db: AsyncSession, limit: int = 50) -> list[SignalOut]:
-    result = await db.execute(
-        select(Prediction, Instrument.symbol)
-        .join(Instrument, Instrument.id == Prediction.instrument_id)
-        .where(Prediction.status == "active")
-        .order_by(Prediction.generated_at.desc())
-        .limit(limit)
-    )
-    return [_to_signal(pred, symbol) for pred, symbol in result.all()]
+    try:
+        result = await db.execute(
+            select(Prediction, Instrument.symbol)
+            .join(Instrument, Instrument.id == Prediction.instrument_id)
+            .where(Prediction.status == "active")
+            .order_by(Prediction.generated_at.desc())
+            .limit(limit)
+        )
+        return [_to_signal(pred, symbol) for pred, symbol in result.all()]
+    except Exception:
+        return []
 
 
 async def signal_history(db: AsyncSession, symbol: str | None = None, limit: int = 100):
@@ -36,7 +39,10 @@ async def signal_history(db: AsyncSession, symbol: str | None = None, limit: int
     )
     if symbol:
         stmt = stmt.where(Instrument.symbol == symbol.upper())
-    return (await db.execute(stmt)).all()
+    try:
+        return (await db.execute(stmt)).all()
+    except Exception:
+        return []
 
 
 def _to_signal(pred: Prediction, symbol: str) -> SignalOut:
@@ -59,12 +65,15 @@ def _to_signal(pred: Prediction, symbol: str) -> SignalOut:
 
 
 async def get_signal(db: AsyncSession, signal_id: uuid.UUID) -> SignalOut | None:
-    result = await db.execute(
-        select(Prediction, Instrument.symbol)
-        .join(Instrument, Instrument.id == Prediction.instrument_id)
-        .where(Prediction.id == signal_id)
-    )
-    row = result.first()
+    try:
+        result = await db.execute(
+            select(Prediction, Instrument.symbol)
+            .join(Instrument, Instrument.id == Prediction.instrument_id)
+            .where(Prediction.id == signal_id)
+        )
+        row = result.first()
+    except Exception:
+        return None
     if row is None:
         return None
     pred, symbol = row

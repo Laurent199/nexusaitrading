@@ -15,7 +15,7 @@ export default function MarketBrowser() {
     const load = async () => {
       try {
         const results = await Promise.all(
-          SYMBOLS.map((s) => api<Quote>(`/markets/${encodeURIComponent(s)}/quote`).catch(() => null)),
+          SYMBOLS.map((s) => api<Quote>(`/markets/${s.replace("/", "")}/quote`).catch(() => null)),
         );
         if (cancelled) return;
         const map: Record<string, Quote> = {};

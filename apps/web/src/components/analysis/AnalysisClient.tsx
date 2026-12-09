@@ -21,7 +21,7 @@ export default function AnalysisClient() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api<Analysis>(`/analysis/${encodeURIComponent(symbol)}?timeframe=M5`)
+    api<Analysis>(`/analysis/${symbol.replace("/", "")}?timeframe=M5`)
       .then(setData)
       .catch((e) => setError(e.message));
   }, [symbol]);

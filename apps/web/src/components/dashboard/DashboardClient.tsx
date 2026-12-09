@@ -30,7 +30,7 @@ export default function DashboardClient() {
 
   const loadCandles = useCallback(() => {
     api<Candle[]>(
-      `/markets/${encodeURIComponent(symbol)}/candles?timeframe=${timeframe}&limit=300`,
+      `/markets/${symbol.replace("/", "")}/candles?timeframe=${timeframe}&limit=300`,
     )
       .then(setCandles)
       .catch(() => setCandles([]));
