@@ -34,7 +34,14 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        origins = [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        for origin in (
+            "https://www.nexusautotrading.online",
+            "https://nexusautotrading.online",
+        ):
+            if origin not in origins:
+                origins.append(origin)
+        return origins
 
     @property
     def effective_database_url(self) -> str:
