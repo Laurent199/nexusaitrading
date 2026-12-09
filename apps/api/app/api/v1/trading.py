@@ -126,7 +126,26 @@ async def list_orders(user: User = Depends(get_current_user), db: AsyncSession =
         .order_by(Order.created_at.desc())
         .limit(200)
     )
-    return list(result)
+    orders = list(result)
+    inst_ids = {o.instrument_id for o in orders if o.instrument_id}
+    symbols = {}
+    if inst_ids:
+        rows = await db.scalars(select(Instrument).where(Instrument.id.in_(inst_ids)))
+        symbols = {i.id: i.symbol for i in rows}
+    for o in orders:
+        o.symbol = symbols.get(o.instrument_id)  # transient attr for OrderOut
+    return orders
+
+
+@router.post("/close-position/{ticket}")
+async def close_broker_position(
+    ticket: int,
+    user: User = Depends(get_current_user),
+):
+    result = await execution_client.dispatch_close(ticket)
+    if not result.ok:
+        raise HTTPException(502, f"Close rejected: {result.error}")
+    return {"detail": "Position closed", "ticket": ticket}
 
 
 @router.get("/positions")

@@ -57,6 +57,7 @@ class OrderOut(BaseModel):
     id: uuid.UUID
     account_id: uuid.UUID
     instrument_id: uuid.UUID | None
+    symbol: str | None = None
     side: str
     volume: float
     order_type: str

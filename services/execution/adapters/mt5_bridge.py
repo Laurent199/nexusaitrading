@@ -66,6 +66,36 @@ async def get_positions(client: httpx.AsyncClient | None = None) -> list[dict]:
     return resp.json().get("positions", [])
 
 
+async def get_spec(symbol: str, client: httpx.AsyncClient | None = None) -> dict | None:
+    sym = symbol.replace("/", "")
+    try:
+        if client is not None:
+            resp = await client.get(f"{settings.mt5_bridge_url}/spec/{sym}")
+        else:
+            async with httpx.AsyncClient(timeout=10) as c:
+                resp = await c.get(f"{settings.mt5_bridge_url}/spec/{sym}")
+        if resp.status_code == 200:
+            return resp.json()
+    except httpx.HTTPError:
+        return None
+    return None
+
+
+async def get_account(client: httpx.AsyncClient | None = None) -> dict | None:
+    try:
+        if client is not None:
+            resp = await client.get(f"{settings.mt5_bridge_url}/health")
+        else:
+            async with httpx.AsyncClient(timeout=10) as c:
+                resp = await c.get(f"{settings.mt5_bridge_url}/health")
+        if resp.status_code == 200:
+            data = resp.json()
+            return data.get("account")
+    except httpx.HTTPError:
+        return None
+    return None
+
+
 async def get_quote(symbol: str, client: httpx.AsyncClient | None = None) -> dict | None:
     sym = symbol.replace("/", "")
     try:

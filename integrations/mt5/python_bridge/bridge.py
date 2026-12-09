@@ -288,6 +288,26 @@ async def close_position(ticket: int):
     return _send_market(pos.symbol, side, pos.volume, position=pos.ticket)
 
 
+@app.get("/spec/{symbol}")
+async def spec(symbol: str):
+    """Symbol trading specs needed for risk-based position sizing."""
+    _require_mt5()
+    info = mt5.symbol_info(_symbol(symbol))
+    if info is None:
+        raise HTTPException(404, f"Unknown symbol {symbol}")
+    return {
+        "symbol": info.name,
+        "digits": info.digits,
+        "point": info.point,
+        "trade_tick_size": info.trade_tick_size,
+        "trade_tick_value": info.trade_tick_value,
+        "trade_contract_size": info.trade_contract_size,
+        "volume_min": info.volume_min,
+        "volume_max": info.volume_max,
+        "volume_step": info.volume_step,
+    }
+
+
 @app.get("/positions")
 async def positions():
     _require_mt5()
