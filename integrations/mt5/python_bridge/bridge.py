@@ -1,14 +1,17 @@
 """NEXUS MT5 Python bridge.
 
-Runs on the Windows host where the MetaTrader 5 terminal is installed and
-logged in. Exposes a local HTTP API consumed by the market-data engine
-(quotes/candles) and, in Sprint 5, the execution gateway (orders).
+Runs on the Windows host where the MetaTrader 5 terminal is installed.
+Exposes a local HTTP API consumed by the market-data engine (quotes/
+candles) and, in Sprint 5, the execution gateway (orders).
 
-Requirements (on the bridge host):
+The MT5 terminal must be running and logged into the trading account
+(manual login is the most reliable path). Credentials below are used as
+a fallback via mt5.initialize(login=..., password=..., server=...).
+
+Setup:
     pip install fastapi uvicorn MetaTrader5
-
-Run:
-    python bridge.py            # listens on 127.0.0.1:9000 by default
+    cp .env.example .env   # fill in account + token
+    python bridge.py
 
 Endpoints:
     GET  /health                     terminal + account status
@@ -19,16 +22,33 @@ Endpoints:
 
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import MetaTrader5 as mt5  # type: ignore
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
+
+def _load_env() -> None:
+    env_file = Path(__file__).with_name(".env")
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip())
+
+
+_load_env()
+
 HOST = os.environ.get("BRIDGE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("BRIDGE_PORT", "9000"))
-BRIDGE_TOKEN = os.environ.get("MT5_BRIDGE_TOKEN", "")
+BRIDGE_TOKEN = os.environ.get("MT5_BRIDGE_TOKEN", "") or os.environ.get("BRIDGE_TOKEN", "")
+MT5_LOGIN = os.environ.get("MT5_LOGIN", "")
+MT5_PASSWORD = os.environ.get("MT5_DATA_PASSWORD") or os.environ.get("MT5_PASSWORD", "")
+MT5_SERVER = os.environ.get("MT5_SERVER", "")
+MT5_PATH = os.environ.get("MT5_PATH", r"C:\Program Files\MetaTrader 5\terminal64.exe")
 
-# NEXUS timeframe -> MT5 timeframe constant
 TIMEFRAMES = {
     "M1": mt5.TIMEFRAME_M1,
     "M5": mt5.TIMEFRAME_M5,
@@ -41,7 +61,6 @@ TIMEFRAMES = {
 
 
 def _normalize_symbol(symbol: str) -> str:
-    """'EUR/USD' -> 'EURUSD'; already-broker symbols pass through."""
     return symbol.upper().replace("/", "").replace(".", "").replace("_", "")
 
 
@@ -61,7 +80,12 @@ def _auth(authorization: str | None = Header(default=None)) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if not mt5.initialize():
+    kwargs = {}
+    if os.path.exists(MT5_PATH):
+        kwargs["path"] = MT5_PATH
+    if MT5_LOGIN:
+        kwargs.update(login=int(MT5_LOGIN), password=MT5_PASSWORD, server=MT5_SERVER)
+    if not mt5.initialize(**kwargs):
         raise RuntimeError(f"MT5 initialize failed: {mt5.last_error()}")
     yield
     mt5.shutdown()
@@ -74,14 +98,16 @@ app = FastAPI(title="NEXUS MT5 Bridge", lifespan=lifespan)
 async def health():
     _require_mt5()
     account = mt5.account_info()
+    term = mt5.terminal_info()
     return {
         "status": "ok",
-        "terminal": mt5.terminal_info()._asdict() if mt5.terminal_info() else None,
+        "terminal": {"name": term.name, "build": term.build} if term else None,
         "account": {
             "login": account.login,
             "server": account.server,
             "balance": account.balance,
             "equity": account.equity,
+            "currency": account.currency,
         }
         if account
         else None,

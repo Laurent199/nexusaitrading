@@ -165,8 +165,12 @@ async def cycle(client: httpx.AsyncClient, conn: asyncpg.Connection, ids: dict) 
                 candles = await fetch(client, symbol, tf, BACKFILL)
             except Exception as e:
                 print(f"[warn] {symbol} {tf}: {e}", flush=True)
+                candles = None
+            # Pace every attempt (success or failure) — TD free tier is 8 req/min
+            # and quotes/websocket also consume credits.
+            await asyncio.sleep(10)
+            if candles is None:
                 continue
-            await asyncio.sleep(8)  # Twelve Data free tier: 8 req/min
             ok, issues = validate_batch(candles, tf)
             if not ok:
                 print(f"[warn] {symbol} {tf} failed validation: {issues}")
