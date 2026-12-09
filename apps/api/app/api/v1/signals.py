@@ -42,8 +42,52 @@ async def history(
 
 @router.get("/performance")
 async def performance(db: AsyncSession = Depends(get_db)):
-    # Aggregated by the performance engine; placeholder until Sprint 3+.
-    return {"evaluated": 0, "directional_accuracy": None}
+    """Real accuracy stats from evaluated predictions."""
+    from sqlalchemy import func, select
+
+    from app.models import Instrument
+    from app.models.ai import Prediction, PredictionResult
+
+    try:
+        rows = (
+            await db.execute(
+                select(
+                    Instrument.symbol,
+                    Prediction.timeframe,
+                    func.count().label("total"),
+                    func.count().filter(PredictionResult.directional_correct.is_(True)).label("correct"),
+                )
+                .join(PredictionResult, PredictionResult.prediction_id == Prediction.id)
+                .join(Instrument, Instrument.id == Prediction.instrument_id)
+                .group_by(Instrument.symbol, Prediction.timeframe)
+            )
+        ).all()
+        overall = (
+            await db.execute(
+                select(
+                    func.count(),
+                    func.count().filter(PredictionResult.directional_correct.is_(True)),
+                )
+                .select_from(PredictionResult)
+            )
+        ).one()
+    except Exception:
+        return {"evaluated": 0, "directional_accuracy": None, "by_market": []}
+
+    total, correct = overall
+    return {
+        "evaluated": total,
+        "directional_accuracy": round(correct / total, 4) if total else None,
+        "by_market": [
+            {
+                "symbol": r.symbol,
+                "timeframe": r.timeframe,
+                "evaluated": r.total,
+                "accuracy": round(r.correct / r.total, 4) if r.total else None,
+            }
+            for r in rows
+        ],
+    }
 
 
 @router.get("/{signal_id}", response_model=SignalOut)
