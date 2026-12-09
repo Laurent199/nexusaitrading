@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, getToken } from "@/lib/api";
+import EquityCurve from "@/components/performance/EquityCurve";
 
 interface MarketStat {
   symbol: string;
@@ -19,11 +20,17 @@ interface TradingStats {
   profit_factor: number | null;
 }
 
+interface EquityPoint {
+  time: string;
+  cumulative_pnl: number;
+}
+
 interface Performance {
   evaluated: number;
   directional_accuracy: number | null;
   by_market: MarketStat[];
   trading: TradingStats;
+  equity_curve: EquityPoint[];
 }
 
 function pct(v: number | null | undefined) {
@@ -68,6 +75,8 @@ export default function PerformanceClient() {
         cannot be retroactively edited. Trade P/L is reconciled from broker
         deal history.
       </p>
+
+      <EquityCurve points={data.equity_curve ?? []} />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Evaluated Signals" value={String(data.evaluated)} />

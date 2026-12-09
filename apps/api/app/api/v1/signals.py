@@ -72,7 +72,13 @@ async def performance(db: AsyncSession = Depends(get_db)):
             )
         ).one()
     except Exception:
-        return {"evaluated": 0, "directional_accuracy": None, "by_market": [], "trading": {}}
+        return {
+            "evaluated": 0,
+            "directional_accuracy": None,
+            "by_market": [],
+            "trading": {},
+            "equity_curve": [],
+        }
 
     total, correct = overall
 
@@ -108,8 +114,24 @@ async def performance(db: AsyncSession = Depends(get_db)):
             if gross_loss
             else None,
         }
+
+        # Equity curve: cumulative realized P/L over closed trades
+        curve_rows = (
+            await db.execute(
+                select(Trade.closed_at, Trade.profit_loss)
+                .where(Trade.profit_loss.is_not(None), Trade.closed_at.is_not(None))
+                .order_by(Trade.closed_at)
+            )
+        ).all()
+        equity_curve = []
+        running = 0.0
+        for closed_at, pl in curve_rows:
+            running += float(pl)
+            equity_curve.append(
+                {"time": closed_at.isoformat(), "cumulative_pnl": round(running, 2)}
+            )
     except Exception:
-        pass
+        equity_curve = []
 
     return {
         "evaluated": total,
@@ -124,6 +146,7 @@ async def performance(db: AsyncSession = Depends(get_db)):
             for r in rows
         ],
         "trading": trading,
+        "equity_curve": equity_curve,
     }
 
 

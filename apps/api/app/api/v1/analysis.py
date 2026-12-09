@@ -8,11 +8,34 @@ from app.services import market_service, signal_service, ta
 router = APIRouter()
 
 
+def _summarize(indicators: dict, direction: str, has_signal: bool) -> str:
+    if not indicators:
+        return "Not enough candle data to compute indicators."
+    parts = []
+    rsi = indicators.get("rsi_14")
+    if rsi is not None:
+        parts.append(f"RSI-14 {rsi:.1f}")
+    close = indicators.get("close")
+    ema20, ema50 = indicators.get("ema_20"), indicators.get("ema_50")
+    if close and ema20 and ema50:
+        regime = "above" if close > ema50 else "below"
+        parts.append(f"price {regime} EMA-50")
+    if indicators.get("above_ema20") and indicators.get("above_ema50"):
+        parts.append("short-term trend aligned up")
+    elif not indicators.get("above_ema20") and not indicators.get("above_ema50"):
+        parts.append("short-term trend aligned down")
+    else:
+        parts.append("mixed trend structure")
+    basis = "Stored model signal" if has_signal else "Indicator read"
+    return f"{basis} {direction}. " + "; ".join(parts) + "."
+
+
 @router.get("/{symbol}", response_model=AnalysisOut)
 async def analysis(symbol: str, timeframe: str = "M5", db: AsyncSession = Depends(get_db)):
     instrument = await market_service.get_instrument_by_symbol(db, symbol)
     if instrument is None:
         raise HTTPException(404, "Instrument not found")
+    timeframe = timeframe.upper()
 
     signals = await signal_service.latest_signals(db, limit=500)
     matching = next(
@@ -21,29 +44,16 @@ async def analysis(symbol: str, timeframe: str = "M5", db: AsyncSession = Depend
     )
 
     candles = await market_service.get_candles(
-        db, instrument.id, timeframe, limit=200, symbol=instrument.symbol
+        db, instrument.id, timeframe, limit=300, symbol=instrument.symbol
     )
     indicators = ta.compute_indicators(candles)
 
-    if matching is None:
-        summary = "No active model signal for this market/timeframe."
-    else:
-        conf = matching.probability_up if matching.direction == "BUY" else matching.probability_down
-        parts = [f"{matching.direction} signal"]
-        if conf is not None:
-            parts.append(f"confidence {conf * 100:.0f}%")
-        if matching.entry_reference is not None:
-            parts.append(f"entry {matching.entry_reference:.5f}")
-        if matching.stop_loss is not None and matching.take_profit is not None:
-            parts.append(f"SL {matching.stop_loss:.5f} / TP {matching.take_profit:.5f}")
-        parts.append(f"resolves {matching.target_time.strftime('%H:%M UTC')}")
-        summary = " · ".join(parts) + "."
-
+    direction = matching.direction if matching else "WAIT"
     return AnalysisOut(
         symbol=instrument.symbol,
         timeframe=timeframe,
-        direction=matching.direction if matching else "WAIT",
-        summary=summary,
+        direction=direction,
+        summary=_summarize(indicators, direction, matching is not None),
         indicators=indicators,
         signal=matching,
     )

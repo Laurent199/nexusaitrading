@@ -14,9 +14,26 @@ async def list_markets(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/sources/status")
-async def sources_status():
-    # Populated by the market-data engine in Sprint 2.
-    return {"sources": []}
+async def sources_status(db: AsyncSession = Depends(get_db)):
+    from sqlalchemy import select
+
+    from app.models.market import DataSource
+
+    try:
+        rows = (await db.scalars(select(DataSource).order_by(DataSource.name))).all()
+        return {
+            "sources": [
+                {
+                    "id": str(s.id),
+                    "name": s.name,
+                    "provider_type": s.provider_type,
+                    "enabled": s.enabled,
+                }
+                for s in rows
+            ]
+        }
+    except Exception:
+        return {"sources": []}
 
 
 @router.get("/{symbol}", response_model=InstrumentOut)
