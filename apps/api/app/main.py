@@ -1,4 +1,5 @@
 import asyncio
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -14,6 +15,11 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Serverless (Vercel) has no persistent process — skip the WS
+    # broadcaster loop; REST polling covers data delivery there.
+    if os.environ.get("VERCEL"):
+        yield
+        return
     task = asyncio.create_task(broadcaster_loop())
     yield
     task.cancel()
