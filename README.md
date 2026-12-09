@@ -27,6 +27,20 @@ AI engine, risk engine, execution gateway and performance engine.
 
 ## Getting started
 
+**One command (Windows, all services):**
+
+```powershell
+npm run start:all   # launches API, web, MT5 bridge, collectors,
+                    # predictor, evaluator, executor, reconciliation
+npm run stop:all    # stops everything started by start:all
+```
+
+Logs land in `logs/<service>.log`. Requires the MT5 terminal logged in
+for the bridge; set `EXECUTOR_ENABLED=false` in `apps/api/.env` to run
+everything except automated order dispatch.
+
+**Manual (per service):**
+
 ```bash
 # Frontend
 cd apps/web && npm install && npm run dev
