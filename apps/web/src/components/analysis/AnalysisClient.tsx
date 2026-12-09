@@ -25,17 +25,6 @@ interface HistoryRow {
   } | null;
 }
 
-interface ChatMessage {
-  role: "user" | "assistant";
-  content: string;
-}
-
-interface AssistantReply {
-  reply: string;
-  provider: string | null;
-  model: string | null;
-}
-
 interface PerfRow {
   symbol: string;
   timeframe: string;
@@ -97,9 +86,6 @@ export default function AnalysisClient() {
   const [perf, setPerf] = useState<PerfRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState("");
-  const [sending, setSending] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -149,28 +135,6 @@ export default function AnalysisClient() {
       cancelled = true;
     };
   }, [symbol, timeframe]);
-
-  async function sendMessage() {
-    const text = input.trim();
-    if (!text || sending) return;
-    setInput("");
-    setSending(true);
-    setMessages((m) => [...m, { role: "user", content: text }]);
-    try {
-      const res = await api<AssistantReply>("/assistant/chat", {
-        method: "POST",
-        body: JSON.stringify({ message: text, symbol, timeframe }),
-      });
-      setMessages((m) => [...m, { role: "assistant", content: res.reply }]);
-    } catch (e) {
-      setMessages((m) => [
-        ...m,
-        { role: "assistant", content: e instanceof Error ? e.message : "Request failed" },
-      ]);
-    } finally {
-      setSending(false);
-    }
-  }
 
   const ind = data?.indicators ?? {};
   const sig = data?.signal ?? null;
@@ -465,52 +429,7 @@ export default function AnalysisClient() {
             )}
           </div>
 
-          {/* Assistant */}
-          <div className="rounded border border-nexus-border bg-nexus-panel p-4">
-            <div className="mb-3 text-[10px] uppercase tracking-widest text-nexus-muted">
-              Market Assistant — {symbol} {timeframe}
-            </div>
-            <div className="max-h-80 space-y-3 overflow-y-auto">
-              {messages.length === 0 && (
-                <p className="text-sm text-nexus-muted">
-                  Ask about market structure, indicators, or the stored signal. The
-                  assistant only reasons over stored candles and signals.
-                </p>
-              )}
-              {messages.map((m, i) => (
-                <div
-                  key={i}
-                  className={`rounded px-3 py-2 text-sm ${
-                    m.role === "user"
-                      ? "ml-8 bg-nexus-border/40 text-nexus-text"
-                      : "mr-8 bg-nexus-panel text-nexus-text"
-                  }`}
-                >
-                  <div className="mb-1 text-[10px] uppercase tracking-widest text-nexus-muted">
-                    {m.role === "user" ? "You" : "Assistant"}
-                  </div>
-                  <div className="whitespace-pre-wrap">{m.content}</div>
-                </div>
-              ))}
-              {sending && <p className="text-sm text-nexus-muted">Assistant is thinking…</p>}
-            </div>
-            <div className="mt-3 flex gap-2">
-              <input
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-                placeholder="e.g. Is this a trend or range? What invalidates the signal?"
-                className="flex-1 rounded border border-nexus-border bg-nexus-panel px-3 py-2 text-sm text-nexus-text placeholder:text-nexus-muted focus:outline-none"
-              />
-              <button
-                onClick={sendMessage}
-                disabled={sending || !input.trim()}
-                className="rounded border border-nexus-border bg-nexus-panel px-4 py-2 text-sm text-nexus-text hover:border-bull disabled:opacity-50"
-              >
-                Send
-              </button>
-            </div>
-          </div>
+          {/* Assistant moved to the global floating widget (TerminalShell) */}
         </>
       )}
     </div>

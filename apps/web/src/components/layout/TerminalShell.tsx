@@ -1,3 +1,4 @@
+import AssistantWidget from "./AssistantWidget";
 import Sidebar from "./Sidebar";
 import Topbar from "./Topbar";
 
@@ -9,6 +10,7 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
         <Topbar />
         <main className="flex-1 overflow-y-auto p-4">{children}</main>
       </div>
+      <AssistantWidget />
     </div>
   );
 }
