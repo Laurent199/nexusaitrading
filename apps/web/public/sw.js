@@ -1,8 +1,18 @@
 /* NEXUS Trading Signals — minimal service worker.
  * Caches the app shell for offline launch; API/WS traffic always goes
  * to the network (market data must never be served stale). */
-const CACHE = "nexus-shell-v1";
-const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
+const CACHE = "nexus-shell-v2";
+const SHELL = [
+  "/",
+  "/manifest.webmanifest",
+  "/logo.webp",
+  "/icons/favicon-16.png",
+  "/icons/favicon-32.png",
+  "/icons/apple-touch-icon.png",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/icon-maskable-512.png",
+];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

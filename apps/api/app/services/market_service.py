@@ -8,6 +8,7 @@ Every quote/candle response carries its source so the UI and AI engine
 always know which feed produced the price.
 """
 
+import logging
 import uuid
 from datetime import datetime
 
@@ -20,6 +21,7 @@ from app.models import Instrument, MarketCandle
 from app.schemas.market import CandleOut, InstrumentOut, QuoteOut
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 TWELVE_DATA_BASE = "https://api.twelvedata.com"
 TD_INTERVALS = {
@@ -128,25 +130,33 @@ async def get_candles(
     if symbol and _td_key():
         interval = TD_INTERVALS.get(timeframe.upper())
         if interval:
-            data = await _td_get(
-                "/time_series",
-                symbol=symbol,
-                interval=interval,
-                outputsize=min(limit, 5000),
-                timezone="UTC",
-                format="JSON",
-            )
-            return [
-                CandleOut(
-                    instrument_id=instrument_id,
-                    timeframe=timeframe.upper(),
-                    open_time=datetime.fromisoformat(v["datetime"]).replace(tzinfo=None),
-                    open=float(v["open"]), high=float(v["high"]),
-                    low=float(v["low"]), close=float(v["close"]),
-                    tick_volume=int(float(v.get("volume") or 0)),
+            try:
+                data = await _td_get(
+                    "/time_series",
+                    symbol=symbol,
+                    interval=interval,
+                    outputsize=min(limit, 5000),
+                    timezone="UTC",
+                    format="JSON",
                 )
-                for v in reversed(data.get("values", []))
-            ]
+                return [
+                    CandleOut(
+                        instrument_id=instrument_id,
+                        timeframe=timeframe.upper(),
+                        open_time=datetime.fromisoformat(v["datetime"]).replace(tzinfo=None),
+                        open=float(v["open"]), high=float(v["high"]),
+                        low=float(v["low"]), close=float(v["close"]),
+                        tick_volume=int(float(v.get("volume") or 0)),
+                    )
+                    for v in reversed(data.get("values", []))
+                ]
+            except Exception as exc:
+                logger.warning(
+                    "Twelve Data candle fallback failed for %s %s (%s)",
+                    symbol,
+                    timeframe,
+                    type(exc).__name__,
+                )
     return []
 
 
