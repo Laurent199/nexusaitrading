@@ -42,6 +42,9 @@ async def health():
     return {"status": "ok", "trading_enabled": settings.trading_enabled}
 
 
+api.add_api_route("/api/v1/health", health, include_in_schema=False)
+
+
 app = CORSMiddleware(
     app=api,
     allow_origins=settings.cors_origin_list,
