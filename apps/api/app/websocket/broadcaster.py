@@ -12,7 +12,7 @@ from app.dependencies import SessionLocal
 from app.services import market_service, signal_service
 
 SIGNAL_INTERVAL = 20   # seconds
-QUOTE_INTERVAL = 30    # seconds — Twelve Data credits are limited
+QUOTE_INTERVAL = 60    # seconds — Twelve Data free tier is ~8 credits/min
 
 _last_signals: dict[str, str] = {}
 _last_quotes: dict[str, str] = {}
