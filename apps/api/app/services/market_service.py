@@ -156,7 +156,7 @@ async def get_quote(symbol: str) -> QuoteOut:
     try:
         async with httpx.AsyncClient(timeout=5) as client:
             resp = await client.get(
-                f"{settings.mt5_bridge_url}/quote/{sym}",
+                f"{settings.mt5_bridge_url}/quote/{sym.replace('/', '')}",
                 headers={"Authorization": f"Bearer {settings.mt5_bridge_token}"},
             )
             if resp.status_code == 200:

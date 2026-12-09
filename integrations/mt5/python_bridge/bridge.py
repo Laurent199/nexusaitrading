@@ -45,7 +45,9 @@ HOST = os.environ.get("BRIDGE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("BRIDGE_PORT", "9000"))
 BRIDGE_TOKEN = os.environ.get("MT5_BRIDGE_TOKEN", "") or os.environ.get("BRIDGE_TOKEN", "")
 MT5_LOGIN = os.environ.get("MT5_LOGIN", "")
-MT5_PASSWORD = os.environ.get("MT5_DATA_PASSWORD") or os.environ.get("MT5_PASSWORD", "")
+# Master (read-write) password — required for API sessions; the investor
+# password is view-only and fails authorization.
+MT5_PASSWORD = os.environ.get("MT5_TRADE_PASSWORD") or os.environ.get("MT5_PASSWORD", "")
 MT5_SERVER = os.environ.get("MT5_SERVER", "")
 MT5_PATH = os.environ.get("MT5_PATH", r"C:\Program Files\MetaTrader 5\terminal64.exe")
 
@@ -62,6 +64,20 @@ TIMEFRAMES = {
 
 def _normalize_symbol(symbol: str) -> str:
     return symbol.upper().replace("/", "").replace(".", "").replace("_", "")
+
+
+def _symbol(name: str):
+    """Resolve a broker symbol, adding it to Market Watch if needed."""
+    sym = _normalize_symbol(name)
+    info = mt5.symbol_info(sym)
+    if info is None:
+        # try common suffixes used by brokers
+        for cand in (sym + "m", sym + ".a", sym + "_", "GOLD" if sym.startswith("XAU") else sym):
+            if mt5.symbol_select(cand, True):
+                sym = cand
+                break
+    mt5.symbol_select(sym, True)
+    return sym
 
 
 def _require_mt5():
@@ -83,10 +99,16 @@ async def lifespan(app: FastAPI):
     kwargs = {}
     if os.path.exists(MT5_PATH):
         kwargs["path"] = MT5_PATH
-    if MT5_LOGIN:
-        kwargs.update(login=int(MT5_LOGIN), password=MT5_PASSWORD, server=MT5_SERVER)
+    # Prefer attaching to the already-logged-in terminal; fall back to
+    # credential login if no session exists.
     if not mt5.initialize(**kwargs):
-        raise RuntimeError(f"MT5 initialize failed: {mt5.last_error()}")
+        first_err = mt5.last_error()
+        if MT5_LOGIN and MT5_PASSWORD:
+            kwargs.update(login=int(MT5_LOGIN), password=MT5_PASSWORD, server=MT5_SERVER)
+            if not mt5.initialize(**kwargs):
+                raise RuntimeError(f"MT5 initialize failed: attach={first_err} login={mt5.last_error()}")
+        else:
+            raise RuntimeError(f"MT5 initialize failed: {first_err}")
     yield
     mt5.shutdown()
 
@@ -117,7 +139,7 @@ async def health():
 @app.get("/quote/{symbol}")
 async def quote(symbol: str):
     _require_mt5()
-    tick = mt5.symbol_info_tick(_normalize_symbol(symbol))
+    tick = mt5.symbol_info_tick(_symbol(symbol))
     if tick is None:
         raise HTTPException(404, f"No tick for {symbol}")
     return {
@@ -135,7 +157,7 @@ async def candles(symbol: str, timeframe: str, n: int = 500):
     tf = TIMEFRAMES.get(timeframe.upper())
     if tf is None:
         raise HTTPException(400, f"Unsupported timeframe {timeframe}")
-    rates = mt5.copy_rates_from_pos(_normalize_symbol(symbol), tf, 0, min(n, 10000))
+    rates = mt5.copy_rates_from_pos(_symbol(symbol), tf, 0, min(n, 10000))
     if rates is None or len(rates) == 0:
         raise HTTPException(404, f"No candles for {symbol} {timeframe}")
     return {
