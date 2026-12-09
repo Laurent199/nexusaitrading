@@ -1,0 +1,50 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+interface Health {
+  status: string;
+  trading_enabled: boolean;
+}
+
+export default function Topbar() {
+  const [health, setHealth] = useState<Health | null>(null);
+  const [clock, setClock] = useState<string>("");
+
+  useEffect(() => {
+    const base = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+    fetch(`${base}/health`)
+      .then((r) => r.json())
+      .then(setHealth)
+      .catch(() => setHealth(null));
+    const tick = () =>
+      setClock(new Date().toUTCString().slice(17, 25) + " UTC");
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  return (
+    <header className="flex h-12 items-center justify-between border-b border-nexus-border bg-nexus-panel px-4">
+      <div className="flex items-center gap-4 text-xs text-nexus-muted">
+        <span className="flex items-center gap-1.5">
+          <span
+            className={`inline-block h-2 w-2 rounded-full ${
+              health ? "bg-bull" : "bg-bear"
+            }`}
+          />
+          {health ? "API connected" : "API offline"}
+        </span>
+        <span className="hidden sm:inline">
+          Automation: {health?.trading_enabled ? "ENABLED" : "DISABLED"}
+        </span>
+      </div>
+      <div className="flex items-center gap-4">
+        <span className="font-mono text-xs text-nexus-muted">{clock}</span>
+        <span className="rounded border border-nexus-border px-2 py-0.5 text-[10px] uppercase tracking-widest text-nexus-muted">
+          Forex · XAU/USD
+        </span>
+      </div>
+    </header>
+  );
+}

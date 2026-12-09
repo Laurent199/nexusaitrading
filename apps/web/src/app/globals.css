@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+@theme {
+  --color-nexus-bg: #101923;
+  --color-nexus-panel: #182633;
+  --color-nexus-border: #24344a;
+  --color-nexus-text: #e6edf5;
+  --color-nexus-muted: #8b9bb4;
+  --color-bull: #16a36a;
+  --color-bear: #dc5353;
+  --color-warn: #e8a33d;
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--color-nexus-bg);
+  color: var(--color-nexus-text);
+  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+}
