@@ -92,7 +92,7 @@ export default function AnalysisClient() {
           </div>
           {Object.keys(data.indicators).length === 0 ? (
             <p className="text-sm text-nexus-muted">
-              Indicator calculations land with the AI engine in Sprint 3.
+              Not enough candle history for this market yet.
             </p>
           ) : (
             <pre className="font-mono text-xs text-nexus-text">

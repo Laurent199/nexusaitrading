@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_db
 from app.schemas.signal import AnalysisOut
-from app.services import market_service, signal_service
+from app.services import market_service, signal_service, ta
 
 router = APIRouter()
 
@@ -20,13 +20,31 @@ async def analysis(symbol: str, timeframe: str = "M5", db: AsyncSession = Depend
         None,
     )
 
-    # Sprint 1: no indicator engine yet — report WAIT with empty indicators.
+    candles = await market_service.get_candles(
+        db, instrument.id, timeframe, limit=200, symbol=instrument.symbol
+    )
+    indicators = ta.compute_indicators(candles)
+
+    if matching is None:
+        summary = "No active model signal for this market/timeframe."
+    else:
+        conf = matching.probability_up if matching.direction == "BUY" else matching.probability_down
+        parts = [f"{matching.direction} signal"]
+        if conf is not None:
+            parts.append(f"confidence {conf * 100:.0f}%")
+        if matching.entry_reference is not None:
+            parts.append(f"entry {matching.entry_reference:.5f}")
+        if matching.stop_loss is not None and matching.take_profit is not None:
+            parts.append(f"SL {matching.stop_loss:.5f} / TP {matching.take_profit:.5f}")
+        parts.append(f"resolves {matching.target_time.strftime('%H:%M UTC')}")
+        summary = " · ".join(parts) + "."
+
     return AnalysisOut(
         symbol=instrument.symbol,
         timeframe=timeframe,
         direction=matching.direction if matching else "WAIT",
-        summary="Awaiting AI engine (Sprint 3).",
-        indicators={},
+        summary=summary,
+        indicators=indicators,
         signal=matching,
     )
 
