@@ -49,6 +49,8 @@ class OrderRequest(BaseModel):
     volume: float
     order_type: str = "market"
     prediction_id: uuid.UUID | None = None
+    sl: float | None = None
+    tp: float | None = None
 
 
 class OrderOut(BaseModel):

@@ -1,13 +1,15 @@
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_user, get_db
-from app.models import User
-from app.models.trading import ExecutionSetting, Order, TradingAccount
+from app.models import Instrument, User
+from app.models.trading import ExecutionSetting, Order, Trade, TradingAccount
 from app.schemas.trading import OrderOut, OrderRequest
+from app.services import execution_client
 from app.services.risk_service import RiskRejection, check_order_request
 
 router = APIRouter()
@@ -46,9 +48,37 @@ async def execute_order(
         status="pending",
     )
     db.add(order)
+    await db.flush()
+    order.idempotency_key = f"nexus-{order.id}"
     await db.commit()
     await db.refresh(order)
-    # Dispatch to the execution gateway / MT bridge happens in Sprint 5.
+
+    # Reaching this point means: trading_enabled + account enabled +
+    # execution_mode=automatic (risk_service rejects everything else).
+    instrument = await db.get(Instrument, body.instrument_id)
+    symbol = instrument.symbol if instrument else ""
+    result = await execution_client.dispatch_market_order(
+        symbol=symbol,
+        side=order.side,
+        volume=float(order.volume),
+        sl=body.sl,
+        tp=body.tp,
+    )
+    if result.ok:
+        order.status = "filled"
+        order.broker_order_reference = result.broker_ref
+        db.add(
+            Trade(
+                order_id=order.id,
+                entry_price=result.price,
+                opened_at=datetime.now(timezone.utc),
+            )
+        )
+    else:
+        order.status = "rejected"
+        order.error = result.error
+    await db.commit()
+    await db.refresh(order)
     return order
 
 
@@ -61,8 +91,31 @@ async def close_position(
     order = await db.get(Order, order_id)
     if order is None or order.user_id != user.id:
         raise HTTPException(404, "Order not found")
-    # Position close dispatch lands with the execution gateway.
-    return {"detail": "Close request recorded", "order_id": str(order_id)}
+    if order.status != "filled":
+        raise HTTPException(409, f"Order is {order.status}, not an open position")
+
+    instrument = await db.get(Instrument, order.instrument_id)
+    symbol = (instrument.symbol if instrument else "").replace("/", "")
+    positions = await execution_client.mt5_bridge.get_positions()
+    match = next(
+        (p for p in positions if p["symbol"].upper() == symbol.upper() and p["type"] == order.side),
+        None,
+    )
+    if match is None:
+        raise HTTPException(404, "No open broker position matches this order")
+    result = await execution_client.dispatch_close(match["ticket"])
+    if not result.ok:
+        raise HTTPException(502, f"Close rejected: {result.error}")
+
+    trade = await db.scalar(select(Trade).where(Trade.order_id == order.id))
+    if trade is not None:
+        trade.exit_price = result.price
+        trade.closed_at = datetime.now(timezone.utc)
+        # profit_loss is filled by reconciliation from broker deal history —
+        # contract-size/quote-currency conversion makes client-side math unreliable.
+    order.status = "closed"
+    await db.commit()
+    return {"detail": "Position closed", "order_id": str(order_id), "ticket": match["ticket"]}
 
 
 @router.get("/orders", response_model=list[OrderOut])
@@ -78,8 +131,11 @@ async def list_orders(user: User = Depends(get_current_user), db: AsyncSession =
 
 @router.get("/positions")
 async def positions(user: User = Depends(get_current_user)):
-    # Open positions come from the broker via the execution gateway (Sprint 5).
-    return {"positions": []}
+    try:
+        rows = await execution_client.mt5_bridge.get_positions()
+    except Exception:
+        rows = []
+    return {"positions": rows}
 
 
 @router.post("/kill-switch")

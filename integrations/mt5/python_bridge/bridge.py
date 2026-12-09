@@ -203,6 +203,58 @@ async def candles(symbol: str, timeframe: str, n: int = 500):
     }
 
 
+def _filling_mode(symbol) -> int:
+    # symbol.filling_mode bitmask: 1=FOK 2=IOC 4=RETURN
+    fm = getattr(symbol, "filling_mode", 0) or 0
+    for flag, const in (
+        (4, mt5.ORDER_FILLING_RETURN),
+        (2, mt5.ORDER_FILLING_IOC),
+        (1, mt5.ORDER_FILLING_FOK),
+    ):
+        if fm & flag:
+            return const
+    return mt5.ORDER_FILLING_RETURN
+
+
+def _send_market(symbol: str, side: str, volume: float, sl=None, tp=None, position: int | None = None):
+    sym = _symbol(symbol)
+    info = mt5.symbol_info(sym)
+    tick = mt5.symbol_info_tick(sym)
+    if info is None or tick is None:
+        raise HTTPException(404, f"No market data for {symbol}")
+    is_buy = side.upper() == "BUY"
+    request = {
+        "action": mt5.TRADE_ACTION_DEAL,
+        "symbol": sym,
+        "volume": float(volume),
+        "type": mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL,
+        "price": tick.ask if is_buy else tick.bid,
+        "deviation": 50,
+        "magic": 0,
+        "comment": "NEXUS",
+        "type_time": mt5.ORDER_TIME_GTC,
+        "type_filling": _filling_mode(info),
+    }
+    if position is not None:
+        request["position"] = position
+    if sl is not None:
+        request["sl"] = float(sl)
+    if tp is not None:
+        request["tp"] = float(tp)
+    result = mt5.order_send(request)
+    if result is None:
+        raise HTTPException(502, f"order_send failed: {mt5.last_error()}")
+    return {
+        "retcode": result.retcode,
+        "deal": result.deal,
+        "order": result.order,
+        "price": result.price,
+        "volume": result.volume,
+        "comment": result.comment,
+        "ok": result.retcode == mt5.TRADE_RETCODE_DONE,
+    }
+
+
 class OrderRequest(BaseModel):
     symbol: str
     side: str  # BUY | SELL
@@ -214,9 +266,51 @@ class OrderRequest(BaseModel):
 
 @app.post("/order", dependencies=[Depends(_auth)])
 async def order(req: OrderRequest):
-    """Sprint 5: dispatch validated orders from the execution gateway."""
+    """Dispatch a validated market order. Sprint 5 execution path."""
     _require_mt5()
-    raise HTTPException(501, "Order execution lands in Sprint 5")
+    if req.order_type.upper() not in ("MARKET", "MARKET_ORDER"):
+        raise HTTPException(400, "Only MARKET orders supported")
+    out = _send_market(req.symbol, req.side, req.volume, req.sl, req.tp)
+    if not out["ok"]:
+        raise HTTPException(502, f"Broker rejected order: retcode={out['retcode']} {out['comment']}")
+    return out
+
+
+@app.post("/close/{ticket}", dependencies=[Depends(_auth)])
+async def close_position(ticket: int):
+    """Close an open MT5 position by ticket with an opposing market order."""
+    _require_mt5()
+    positions = mt5.positions_get(ticket=ticket)
+    if not positions:
+        raise HTTPException(404, f"Position {ticket} not found")
+    pos = positions[0]
+    side = "SELL" if pos.type == mt5.POSITION_TYPE_BUY else "BUY"
+    return _send_market(pos.symbol, side, pos.volume, position=pos.ticket)
+
+
+@app.get("/positions")
+async def positions():
+    _require_mt5()
+    offset = _server_offset_seconds()
+    rows = mt5.positions_get() or []
+    return {
+        "positions": [
+            {
+                "ticket": p.ticket,
+                "symbol": p.symbol,
+                "type": "BUY" if p.type == mt5.POSITION_TYPE_BUY else "SELL",
+                "volume": p.volume,
+                "price_open": p.price_open,
+                "price_current": p.price_current,
+                "sl": p.sl,
+                "tp": p.tp,
+                "profit": p.profit,
+                "swap": p.swap,
+                "time": int(p.time - offset),
+            }
+            for p in rows
+        ]
+    }
 
 
 if __name__ == "__main__":
