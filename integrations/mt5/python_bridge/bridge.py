@@ -21,6 +21,7 @@ Endpoints:
 """
 
 import os
+import time as _time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -87,6 +88,30 @@ def _require_mt5():
     return term
 
 
+_offset_cache = {"offset": 0, "at": 0.0}
+
+
+def _server_offset_seconds() -> int:
+    """MT5 bar/tick epochs are on the broker's server clock (e.g. EET = UTC+2),
+    not true UTC. Estimate the offset by comparing a live tick's epoch to
+    system UTC, snapped to the nearest 30 minutes. Cached for 5 minutes."""
+    now = _time.time()
+    if now - _offset_cache["at"] < 300:
+        return _offset_cache["offset"]
+    offset = 0
+    try:
+        tick = mt5.symbol_info_tick(_symbol("EURUSD"))
+        if tick is not None and tick.time:
+            delta = tick.time - now
+            snapped = int(round(delta / 1800) * 1800)
+            if abs(snapped) <= 14 * 3600:
+                offset = snapped
+    except Exception:
+        pass
+    _offset_cache.update(offset=offset, at=now)
+    return offset
+
+
 def _auth(authorization: str | None = Header(default=None)) -> None:
     if not BRIDGE_TOKEN:
         return
@@ -147,7 +172,7 @@ async def quote(symbol: str):
         "ask": tick.ask,
         "last": tick.last,
         "volume": tick.volume,
-        "time": tick.time,
+        "time": tick.time - _server_offset_seconds(),
     }
 
 
@@ -160,12 +185,13 @@ async def candles(symbol: str, timeframe: str, n: int = 500):
     rates = mt5.copy_rates_from_pos(_symbol(symbol), tf, 0, min(n, 10000))
     if rates is None or len(rates) == 0:
         raise HTTPException(404, f"No candles for {symbol} {timeframe}")
+    offset = _server_offset_seconds()
     return {
         "symbol": symbol.upper(),
         "timeframe": timeframe.upper(),
         "candles": [
             {
-                "time": int(r["time"]),
+                "time": int(r["time"]) - offset,
                 "open": float(r["open"]),
                 "high": float(r["high"]),
                 "low": float(r["low"]),

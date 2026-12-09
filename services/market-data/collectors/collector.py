@@ -87,15 +87,19 @@ def validate_batch(candles: list[dict], timeframe: str) -> tuple[bool, list[str]
         o, h, lo, cl = c["open"], c["high"], c["low"], c["close"]
         if not (lo <= min(o, cl) and max(o, cl) <= h):
             issues.append(f"bad OHLC at {i}")
-        if prev is not None and (c["open_time"] - prev).total_seconds() > tf_seconds * 1.5:
-            issues.append(f"gap at {i}")
+        if prev is not None:
+            gap = (c["open_time"] - prev).total_seconds()
+            # Market closures (weekend ~2d, holidays) legitimately gap;
+            # only flag holes larger than 4 days.
+            if gap > max(tf_seconds * 1.5, 4 * 86400):
+                issues.append(f"gap at {i}: {int(gap/3600)}h")
         prev = c["open_time"]
     return (not issues, issues)
 
 
 async def fetch_mt5(client: httpx.AsyncClient, symbol: str, tf: str, count: int) -> list[dict]:
     resp = await client.get(
-        f"{BRIDGE_URL}/candles/{symbol}/{tf}",
+        f"{BRIDGE_URL}/candles/{symbol.replace('/', '')}/{tf}",
         params={"n": count},
         headers=HEADERS,
     )

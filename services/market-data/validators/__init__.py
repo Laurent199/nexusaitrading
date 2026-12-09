@@ -47,8 +47,10 @@ def validate_candles(candles: list[dict], timeframe: str, max_age_seconds: int =
             issues.append(f"bad OHLC at index {i}: O={o} H={h} L={l} C={cl}")
         if prev_open is not None:
             gap = (c["open_time"] - prev_open).total_seconds()
-            if gap > tf_seconds * 1.5:
-                issues.append(f"gap before index {i}: {int(gap)}s vs expected {tf_seconds}s")
+            # Market closures (weekend ~2d, holidays) legitimately gap;
+            # only flag holes larger than 4 days.
+            if gap > max(tf_seconds * 1.5, 4 * 86400):
+                issues.append(f"gap before index {i}: {int(gap/3600)}h")
         prev_open = c["open_time"]
 
     return ValidationResult(ok=not issues, issues=issues)
