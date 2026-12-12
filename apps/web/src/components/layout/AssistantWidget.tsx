@@ -70,7 +70,7 @@ export default function AssistantWidget() {
       {/* Floating toggle */}
       <button
         onClick={() => setOpen((o) => !o)}
-        className="fixed bottom-4 right-4 z-50 flex h-12 w-12 items-center justify-center rounded-full border border-bull/40 bg-nexus-panel text-lg text-bull shadow-lg shadow-black/40 transition hover:border-bull"
+        className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-3 z-30 flex h-12 w-12 min-h-11 min-w-11 items-center justify-center rounded-full border border-bull/40 bg-nexus-panel text-lg text-bull shadow-lg shadow-black/40 transition hover:border-bull md:bottom-4 md:right-4"
         title="Market Assistant"
         aria-label="Market Assistant"
       >
@@ -78,7 +78,7 @@ export default function AssistantWidget() {
       </button>
 
       {open && (
-        <div className="fixed bottom-20 right-4 z-50 flex h-[480px] w-[380px] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-nexus-border bg-nexus-panel shadow-2xl shadow-black/60">
+        <div className="fixed bottom-[calc(9rem+env(safe-area-inset-bottom))] right-3 z-30 flex h-[min(60dvh,480px)] w-[min(380px,calc(100vw-1.5rem))] flex-col rounded-lg border border-nexus-border bg-nexus-panel shadow-2xl shadow-black/60 md:bottom-20 md:right-4 md:h-[480px] md:w-[380px]">
           {/* Header */}
           <div className="flex items-center justify-between border-b border-nexus-border px-3 py-2">
             <div className="text-[10px] font-semibold uppercase tracking-widest text-nexus-muted">

@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { api, getToken } from "@/lib/api";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { api, getToken, hasToken, subscribeToToken } from "@/lib/api";
 
 interface TradingAccount {
   id: string;
@@ -106,7 +106,7 @@ export default function TradingClient() {
   const [summary, setSummary] = useState<AccountSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [authed, setAuthed] = useState(false);
+  const authed = useSyncExternalStore(subscribeToToken, hasToken, () => false);
 
   // connect form
   const [broker, setBroker] = useState("");
@@ -121,7 +121,6 @@ export default function TradingClient() {
 
   const load = useCallback(() => {
     if (!getToken()) return;
-    setAuthed(true);
     api<TradingAccount[]>("/accounts")
       .then(async (list) => {
         setAccounts(list);
@@ -619,7 +618,8 @@ export default function TradingClient() {
         {positions.length === 0 ? (
           <p className="text-sm text-nexus-muted">No open positions at the broker.</p>
         ) : (
-          <table className="w-full font-mono text-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] font-mono text-xs">
             <thead>
               <tr className="text-left text-nexus-muted">
                 <th className="pb-2">Symbol</th>
@@ -661,7 +661,8 @@ export default function TradingClient() {
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         )}
       </div>
 
@@ -673,7 +674,8 @@ export default function TradingClient() {
         {orders.length === 0 ? (
           <p className="text-sm text-nexus-muted">No orders yet.</p>
         ) : (
-          <table className="w-full font-mono text-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] font-mono text-xs">
             <thead>
               <tr className="text-left text-nexus-muted">
                 <th className="pb-2">Time</th>
@@ -717,7 +719,8 @@ export default function TradingClient() {
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         )}
       </div>
     </div>

@@ -1,6 +1,7 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
 
 const TOKEN_KEY = "nexus_token";
+const TOKEN_CHANGE_EVENT = "nexus-token-change";
 
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -11,6 +12,21 @@ export function setToken(token: string | null) {
   if (typeof window === "undefined") return;
   if (token) window.localStorage.setItem(TOKEN_KEY, token);
   else window.localStorage.removeItem(TOKEN_KEY);
+  window.dispatchEvent(new Event(TOKEN_CHANGE_EVENT));
+}
+
+export function subscribeToToken(onChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("storage", onChange);
+  window.addEventListener(TOKEN_CHANGE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(TOKEN_CHANGE_EVENT, onChange);
+  };
+}
+
+export function hasToken(): boolean {
+  return Boolean(getToken());
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {

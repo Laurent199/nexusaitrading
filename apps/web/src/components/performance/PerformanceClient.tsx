@@ -106,7 +106,8 @@ export default function PerformanceClient() {
             its target candle closes.
           </p>
         ) : (
-          <table className="w-full font-mono text-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[420px] font-mono text-xs">
             <thead>
               <tr className="text-left text-nexus-muted">
                 <th className="pb-2">Symbol</th>
@@ -131,7 +132,8 @@ export default function PerformanceClient() {
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         )}
       </div>
     </div>

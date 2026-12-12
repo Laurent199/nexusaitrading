@@ -14,7 +14,55 @@
 }
 
 body {
+  min-width: 320px;
   background: var(--color-nexus-bg);
   color: var(--color-nexus-text);
   font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html {
+  min-height: 100%;
+  scroll-behavior: smooth;
+  scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+}
+
+button,
+input,
+select,
+textarea {
+  min-height: 44px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a {
+  touch-action: manipulation;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--color-bull);
+  outline-offset: 2px;
+}
+
+.mobile-tabbar {
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
+}
+
+.safe-auth-layout {
+  padding-top: max(1rem, env(safe-area-inset-top));
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }

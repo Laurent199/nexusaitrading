@@ -1,13 +1,13 @@
 {
-  "name": "NEXUS Trading Signals",
-  "short_name": "NEXUS",
+  "name": "Nexus Auto Trading",
+  "short_name": "Nexus",
   "description": "AI-powered market intelligence and automated trading terminal",
   "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#101923",
+  "background_color": "#ffffff",
   "theme_color": "#101923",
   "categories": ["finance", "business", "productivity"],
   "icons": [

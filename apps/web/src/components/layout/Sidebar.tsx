@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { getToken, setToken } from "@/lib/api";
+import { useSyncExternalStore } from "react";
+import { hasToken, setToken, subscribeToToken } from "@/lib/api";
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard" },
@@ -21,11 +21,7 @@ const INSTRUMENTS = ["EUR/USD", "GBP/USD", "XAU/USD"];
 export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
-  const [authed, setAuthed] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    setAuthed(Boolean(getToken()));
-  }, [pathname]);
+  const authed = useSyncExternalStore(subscribeToToken, hasToken, () => false);
 
   const logout = () => {
     setToken(null);
@@ -33,18 +29,18 @@ export default function Sidebar() {
   };
 
   return (
-    <aside className="flex h-full w-60 flex-col border-r border-nexus-border bg-nexus-panel">
+    <aside className="hidden h-full w-60 shrink-0 flex-col border-r border-nexus-border bg-nexus-panel md:flex">
       <div className="border-b border-nexus-border px-4 py-4">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo.webp" alt="NEXUS Trading Signals" className="h-10 w-auto" />
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-2 py-3">
+      <nav className="scrollbar-none flex-1 overflow-y-auto px-2 py-3">
         {NAV.map((item) => (
           <Link
             key={item.href}
             href={item.href}
-            className={`mb-0.5 block rounded px-3 py-2 text-sm ${
+            className={`mb-0.5 flex min-h-11 items-center rounded px-3 py-2 text-sm ${
               pathname.startsWith(item.href)
                 ? "bg-nexus-border/60 text-nexus-text"
                 : "text-nexus-muted hover:bg-nexus-border/30 hover:text-nexus-text"
@@ -61,7 +57,7 @@ export default function Sidebar() {
           <Link
             key={sym}
             href={`/markets?symbol=${encodeURIComponent(sym)}`}
-            className="block rounded px-3 py-1.5 font-mono text-xs text-nexus-muted hover:text-nexus-text"
+            className="flex min-h-10 items-center rounded px-3 py-1.5 font-mono text-xs text-nexus-muted hover:text-nexus-text"
           >
             {sym}
           </Link>
@@ -72,14 +68,14 @@ export default function Sidebar() {
         {authed ? (
           <button
             onClick={logout}
-            className="w-full rounded border border-nexus-border px-3 py-1.5 text-xs text-nexus-muted hover:text-nexus-text"
+            className="min-h-11 w-full rounded border border-nexus-border px-3 py-1.5 text-xs text-nexus-muted hover:text-nexus-text"
           >
             Sign out
           </button>
         ) : (
           <Link
             href="/login"
-            className="block rounded border border-nexus-border px-3 py-1.5 text-center text-xs text-nexus-muted hover:text-nexus-text"
+            className="flex min-h-11 items-center justify-center rounded border border-nexus-border px-3 py-1.5 text-xs text-nexus-muted hover:text-nexus-text"
           >
             Sign in
           </Link>

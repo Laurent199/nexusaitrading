@@ -2,7 +2,7 @@ import PwaInstallButton from "@/components/layout/PwaInstallButton";
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-nexus-bg p-4">
+    <div className="safe-auth-layout flex min-h-dvh flex-col items-center justify-center bg-nexus-bg p-4">
       <div className="w-full max-w-sm">
         <div className="mb-3 flex justify-end">
           <PwaInstallButton />
