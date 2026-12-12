@@ -1,14 +1,40 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class AccountConnect(BaseModel):
-    platform: str  # mt4 | mt5
+    platform: str
     broker_name: str | None = None
     account_reference: str | None = None
     environment: str = "demo"  # demo | live
+    credentials: dict[str, str] = Field(default_factory=dict, max_length=12)
+
+    @field_validator("platform")
+    @classmethod
+    def normalize_platform(cls, value: str) -> str:
+        normalized = value.strip().lower().replace(" ", "").replace("_", "").replace("-", "")
+        aliases = {
+            "mt4": "mt4",
+            "metatrader4": "mt4",
+            "mt5": "mt5",
+            "metatrader5": "mt5",
+            "ctrader": "ctrader",
+            "ibkr": "ibkr",
+            "interactivebrokers": "ibkr",
+            "oanda": "oanda",
+        }
+        if normalized not in aliases:
+            raise ValueError("Unsupported platform. Choose MT4, MT5, cTrader, IBKR or OANDA.")
+        return aliases[normalized]
+
+    @field_validator("credentials")
+    @classmethod
+    def validate_credentials(cls, value: dict[str, str]) -> dict[str, str]:
+        if any(len(item) > 4096 for item in value.values()):
+            raise ValueError("Credential values must be 4096 characters or fewer")
+        return {key: item for key, item in value.items() if key and item}
 
 
 class AccountOut(BaseModel):
@@ -51,6 +77,7 @@ class ExecutionSettingsOut(BaseModel):
 
 class OrderRequest(BaseModel):
     account_id: uuid.UUID
+    platform: str | None = None
     instrument_id: uuid.UUID
     side: str  # BUY | SELL
     volume: float

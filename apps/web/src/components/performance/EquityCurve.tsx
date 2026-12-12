@@ -56,7 +56,7 @@ export default function EquityCurve({ points }: { points: Point[] }) {
         <polyline
           points={xy.join(" ")}
           fill="none"
-          stroke={positive ? "#16A36A" : "#DC5353"}
+          stroke={positive ? "#34D399" : "#F87171"}
           strokeWidth="1.5"
         />
         {points.length > 1 && (
@@ -64,7 +64,7 @@ export default function EquityCurve({ points }: { points: Point[] }) {
             cx={W - PAD}
             cy={H - PAD - ((last.cumulative_pnl - min) / span) * (H - 2 * PAD)}
             r="3"
-            fill={positive ? "#16A36A" : "#DC5353"}
+            fill={positive ? "#34D399" : "#F87171"}
           />
         )}
       </svg>

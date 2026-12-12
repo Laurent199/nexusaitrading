@@ -29,7 +29,7 @@ export default function Sidebar() {
   };
 
   return (
-    <aside className="hidden h-full w-60 shrink-0 flex-col border-r border-nexus-border bg-nexus-panel md:flex">
+    <aside className="hidden h-full w-60 shrink-0 flex-col border-r border-nexus-border bg-nexus-panel/85 backdrop-blur-xl md:flex">
       <div className="border-b border-nexus-border px-4 py-4">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo.webp" alt="NEXUS Trading Signals" className="h-10 w-auto" />
@@ -42,8 +42,8 @@ export default function Sidebar() {
             href={item.href}
             className={`mb-0.5 flex min-h-11 items-center rounded px-3 py-2 text-sm ${
               pathname.startsWith(item.href)
-                ? "bg-nexus-border/60 text-nexus-text"
-                : "text-nexus-muted hover:bg-nexus-border/30 hover:text-nexus-text"
+                ? "bg-gradient-to-r from-indigo-500/20 to-fuchsia-500/20 text-white"
+                : "text-nexus-muted hover:bg-white/5 hover:text-nexus-text"
             }`}
           >
             {item.label}

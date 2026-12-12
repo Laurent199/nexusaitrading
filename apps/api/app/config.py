@@ -1,3 +1,4 @@
+import json
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,6 +25,8 @@ class Settings(BaseSettings):
     # Market data
     mt5_bridge_url: str = "http://localhost:9000"
     mt5_bridge_token: str = "change-me"
+    broker_bridges: str = "{}"
+    broker_credentials_encryption_key: str = ""
     external_feed_provider: str = "none"
     external_feed_api_key: str = ""
     twelve_data_api_key: str = ""
@@ -42,6 +45,20 @@ class Settings(BaseSettings):
             if origin not in origins:
                 origins.append(origin)
         return origins
+
+    @property
+    def broker_bridge_map(self) -> dict[str, dict[str, str]]:
+        try:
+            value = json.loads(self.broker_bridges)
+        except json.JSONDecodeError:
+            return {}
+        if not isinstance(value, dict):
+            return {}
+        return {
+            str(platform).lower(): config
+            for platform, config in value.items()
+            if isinstance(config, dict) and isinstance(config.get("url"), str)
+        }
 
     @property
     def effective_database_url(self) -> str:

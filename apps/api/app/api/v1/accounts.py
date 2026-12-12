@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.dependencies import get_current_user, get_db
 from app.models import User
 from app.models.trading import ExecutionSetting, Order, RiskEvent, Trade, TradingAccount
+from app.security.broker_credentials import decrypt_credentials, encrypt_credentials
+from app.services import execution_client
 from app.schemas.trading import (
     AccountConnect,
     AccountOut,
@@ -30,12 +32,17 @@ async def connect_account(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    try:
+        encrypted_credentials = encrypt_credentials(body.credentials)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
     account = TradingAccount(
         user_id=user.id,
-        platform=body.platform.lower(),
+        platform=body.platform,
         broker_name=body.broker_name,
         account_reference=body.account_reference,
         environment=body.environment,
+        broker_credentials_encrypted=encrypted_credentials,
         connection_status="pending",
     )
     db.add(account)
@@ -58,28 +65,41 @@ async def verify_account(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Check the local MT5 bridge session matches this account's login."""
-    from app.services import execution_client
-
+    """Connect/verify this account using its registered platform adapter."""
     account = await _get_owned_account(db, user, account_id)
-    info = await execution_client.mt5_bridge.get_account()
+    try:
+        credentials = decrypt_credentials(account.broker_credentials_encrypted)
+        if account.account_reference:
+            credentials.setdefault("account_number", account.account_reference)
+        adapter = execution_client.bridge_service.for_platform(account.platform)
+        info = await adapter.connect(str(account.id), credentials)
+    except Exception as exc:
+        account.connection_status = "disconnected"
+        await db.commit()
+        raise HTTPException(503, f"{account.platform.upper()} bridge unavailable: {exc}") from exc
     if info is None:
         account.connection_status = "disconnected"
         await db.commit()
-        raise HTTPException(503, "MT5 bridge unreachable — is the bridge running and MT5 logged in?")
-    login = str(info.get("login") or "")
+        raise HTTPException(503, f"{account.platform.upper()} bridge returned no account information")
+    login = str(info.get("login") or info.get("account_id") or "")
     ref = (account.account_reference or "").strip()
     if ref and login != ref:
         account.connection_status = "mismatch"
         await db.commit()
         raise HTTPException(
             409,
-            f"Bridge is logged into account {login}, not {ref}. Log the MT5 terminal into the right account.",
+            f"Bridge is connected to account {login}, not {ref}.",
         )
     account.connection_status = "connected"
     await db.commit()
-    return {"status": "connected", "login": login, "server": info.get("server"),
-            "balance": info.get("balance"), "equity": info.get("equity")}
+    return {
+        "status": "connected",
+        "platform": account.platform,
+        "login": login,
+        "server": info.get("server"),
+        "balance": info.get("balance"),
+        "equity": info.get("equity"),
+    }
 
 
 @router.delete("/{account_id}", status_code=204)
@@ -90,6 +110,13 @@ async def disconnect_account(
     db: AsyncSession = Depends(get_db),
 ):
     account = await _get_owned_account(db, user, account_id)
+    try:
+        adapter = execution_client.bridge_service.for_platform(account.platform)
+        await adapter.disconnect(str(account.id))
+    except execution_client.BrokerNotConfigured:
+        pass
+    except Exception as exc:
+        raise HTTPException(502, f"Could not disconnect {account.platform.upper()}: {exc}") from exc
     order_count = await db.scalar(
         select(func.count()).select_from(Order).where(Order.account_id == account_id)
     )

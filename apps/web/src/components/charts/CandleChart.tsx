@@ -31,7 +31,7 @@ export default function CandleChart({ candles }: { candles: Candle[] }) {
         const o = Number(c.open);
         const cl = Number(c.close);
         const up = cl >= o;
-        const color = up ? "#16a36a" : "#dc5353";
+        const color = up ? "#34d399" : "#f87171";
         const top = y(Math.max(o, cl));
         const h = Math.max(1, Math.abs(y(o) - y(cl)));
         parts.push(

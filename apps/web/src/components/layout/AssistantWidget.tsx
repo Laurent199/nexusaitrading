@@ -150,7 +150,7 @@ export default function AssistantWidget() {
             <button
               onClick={send}
               disabled={sending || !input.trim()}
-              className="rounded border border-nexus-border bg-nexus-bg px-3 py-1.5 text-xs text-nexus-text hover:border-bull disabled:opacity-50"
+              className="btn-primary rounded px-3 py-1.5 text-xs"
             >
               Send
             </button>

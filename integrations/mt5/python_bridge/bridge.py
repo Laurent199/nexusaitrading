@@ -273,6 +273,7 @@ def _send_market(symbol: str, side: str, volume: float, sl=None, tp=None, positi
         "retcode": result.retcode,
         "deal": result.deal,
         "order": result.order,
+        "position_id": result.order or None,
         "price": result.price,
         "volume": result.volume,
         "comment": result.comment,

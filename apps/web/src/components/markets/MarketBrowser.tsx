@@ -31,7 +31,7 @@ function Sparkline({ data, positive }: { data: number[]; positive: boolean }) {
   const pts = data
     .map((v, i) => `${(i * step).toFixed(1)},${(H - 2 - ((v - min) / range) * (H - 4)).toFixed(1)}`)
     .join(" ");
-  const color = positive ? "#16a36a" : "#dc5353";
+  const color = positive ? "#34d399" : "#f87171";
   return (
     <svg width={W} height={H} className="overflow-visible">
       <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" />

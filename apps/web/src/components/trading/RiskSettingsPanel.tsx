@@ -238,7 +238,7 @@ export default function RiskSettingsPanel({ account }: { account: AccountSummary
             type="button"
             onClick={() => void save()}
             disabled={saving}
-            className="flex min-h-11 items-center justify-center gap-2 rounded bg-bull px-5 text-sm font-semibold text-white transition hover:bg-bull/90 disabled:cursor-wait disabled:opacity-60"
+            className="btn-primary flex min-h-11 items-center justify-center gap-2 rounded px-5 text-sm disabled:cursor-wait"
           >
             {saving && <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
             {saving ? "Saving Settings…" : "Save Settings"}

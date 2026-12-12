@@ -1,14 +1,14 @@
 @import "tailwindcss";
 
 @theme {
-  --color-nexus-bg: #101923;
-  --color-nexus-panel: #182633;
-  --color-nexus-border: #24344a;
-  --color-nexus-text: #e6edf5;
-  --color-nexus-muted: #8b9bb4;
-  --color-bull: #16a36a;
-  --color-bear: #dc5353;
-  --color-warn: #e8a33d;
+  --color-nexus-bg: #070b1f;
+  --color-nexus-panel: #0d1330;
+  --color-nexus-border: #26315c;
+  --color-nexus-text: #eef2ff;
+  --color-nexus-muted: #9aa8cc;
+  --color-bull: #34d399;
+  --color-bear: #f87171;
+  --color-warn: #fbbf24;
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
@@ -65,4 +65,175 @@ textarea:focus-visible {
 
 .scrollbar-none::-webkit-scrollbar {
   display: none;
+}
+
+/* ------------------------------ auth animations --------------------------- */
+
+@keyframes nexus-fade-up {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes nexus-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-12px); }
+}
+
+@keyframes nexus-pulse-ring {
+  0% { transform: scale(0.85); opacity: 0.7; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+
+@keyframes nexus-orbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes nexus-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@keyframes nexus-candle-in {
+  from { opacity: 0; transform: translateY(10px) scaleY(0.6); }
+  to { opacity: 1; transform: translateY(0) scaleY(1); }
+}
+
+@keyframes nexus-shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+
+@keyframes nexus-glow-pan {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 0.9; }
+}
+
+@keyframes nexus-spin-slow {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes nexus-slide-left {
+  from { opacity: 0; transform: translateX(-36px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes nexus-slide-right {
+  from { opacity: 0; transform: translateX(36px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes nexus-breathe {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+@keyframes nexus-shadow-pulse {
+  0%, 100% { transform: scaleX(1); opacity: 0.55; }
+  50% { transform: scaleX(0.72); opacity: 0.25; }
+}
+
+@keyframes nexus-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.12); }
+}
+
+.auth-fade-up { animation: nexus-fade-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.auth-delay-1 { animation-delay: 0.08s; }
+.auth-delay-2 { animation-delay: 0.16s; }
+.auth-delay-3 { animation-delay: 0.26s; }
+.auth-delay-4 { animation-delay: 0.38s; }
+.auth-delay-5 { animation-delay: 0.5s; }
+
+.auth-float { animation: nexus-float 5s ease-in-out infinite; }
+.auth-orbit { animation: nexus-orbit 14s linear infinite; }
+.auth-orbit-rev { animation: nexus-orbit 22s linear infinite reverse; }
+.auth-marquee { animation: nexus-marquee 28s linear infinite; }
+.auth-glow { animation: nexus-glow-pan 6s ease-in-out infinite; }
+.auth-shake { animation: nexus-shake 0.45s ease-in-out; }
+.auth-spin-slow { animation: nexus-spin-slow 18s linear infinite; }
+.auth-slide-left { animation: nexus-slide-left 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.auth-slide-right { animation: nexus-slide-right 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.auth-breathe {
+  background-size: 220% 220%;
+  animation: nexus-breathe 14s ease-in-out infinite;
+}
+.auth-shadow-pulse { animation: nexus-shadow-pulse 3.2s ease-in-out infinite; }
+.auth-blink { animation: nexus-blink 4.5s ease-in-out infinite; transform-origin: center; }
+
+.candle-in {
+  opacity: 0;
+  transform-origin: center bottom;
+  animation: nexus-candle-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ------------------------------ shared primitives ------------------------ */
+
+.btn-primary {
+  background-image: linear-gradient(to right, #16a36a, #0e7a4d);
+  color: #fff;
+  font-weight: 600;
+  box-shadow:
+    0 10px 15px -3px rgb(16 185 129 / 0.25),
+    0 4px 6px -4px rgb(16 185 129 / 0.25);
+  transition:
+    filter 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.1s ease,
+    opacity 0.15s ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.12);
+  box-shadow:
+    0 10px 20px -3px rgb(16 185 129 / 0.45),
+    0 4px 8px -4px rgb(16 185 129 / 0.4);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* staggered page entrance — transform fill is "backwards" so no containing
+   block is retained after the animation finishes */
+.page-enter > * {
+  animation: nexus-fade-up 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.page-enter > *:nth-child(2) { animation-delay: 0.05s; }
+.page-enter > *:nth-child(3) { animation-delay: 0.1s; }
+.page-enter > *:nth-child(4) { animation-delay: 0.15s; }
+.page-enter > *:nth-child(5) { animation-delay: 0.2s; }
+.page-enter > *:nth-child(n + 6) { animation-delay: 0.25s; }
+
+/* single-root pages: cascade the reveal into the root's own children */
+.page-enter > *:only-child > * {
+  animation: nexus-fade-up 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.page-enter > *:only-child > *:nth-child(2) { animation-delay: 0.04s; }
+.page-enter > *:only-child > *:nth-child(3) { animation-delay: 0.08s; }
+.page-enter > *:only-child > *:nth-child(4) { animation-delay: 0.12s; }
+.page-enter > *:only-child > *:nth-child(5) { animation-delay: 0.16s; }
+.page-enter > *:only-child > *:nth-child(n + 6) { animation-delay: 0.2s; }
+
+.pulse-ring {
+  animation: nexus-pulse-ring 2.8s cubic-bezier(0.2, 0.6, 0.4, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-fade-up, .auth-float, .auth-orbit, .auth-orbit-rev,
+  .auth-marquee, .auth-glow, .auth-shake, .auth-spin-slow,
+  .auth-slide-left, .auth-slide-right, .auth-breathe,
+  .auth-shadow-pulse, .auth-blink,
+  .candle-in, .pulse-ring,
+  .page-enter > *, .page-enter > *:only-child > * {
+    animation: none !important;
+  }
+  .candle-in { opacity: 1; }
 }

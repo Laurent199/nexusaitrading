@@ -28,12 +28,15 @@ git push origin main
 | Key | Value |
 |---|---|
 | `API_SECRET_KEY` | generate: `python -c "import secrets;print(secrets.token_hex(32))"` |
+| `BROKER_CREDENTIALS_ENCRYPTION_KEY` | generate: `python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"`; keep stable and separate from `API_SECRET_KEY` |
 | `DATABASE_URL` | your Supabase `postgresql+asyncpg://…` URL (same as `apps/api/.env`) |
 | `CORS_ORIGINS` | `https://www.nexusautotrading.online,https://nexusautotrading.online` |
 | `TRADING_ENABLED` | `true` |
 | `EXECUTION_MODE` | `automatic` |
 | `MT5_BRIDGE_URL` | `https://bridge.nexusautotrading.online` (after step 4) |
 | `MT5_BRIDGE_TOKEN` | same token as `integrations/mt5/python_bridge/.env` |
+| `BROKER_CREDENTIALS_ENCRYPTION_KEY` | generate a stable Fernet key; keep it separate from `API_SECRET_KEY` |
+| `BROKER_BRIDGES` | JSON map of normalized non-MT5 bridge URLs/tokens; omit until configured |
 | `TWELVE_DATA_API_KEY` | your Twelve Data key |
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` / `GROQ_API_KEY` / `DEEPSEEK_API_KEY` | whichever LLM provider you use (assistant) |
 
@@ -102,3 +105,5 @@ Then open `https://www.nexusautotrading.online` → Install App button appears
 - If the LLM assistant keys aren't set on Render, the assistant replies
   "AI assistant is not configured".
 - `apps/api/.env` stays local-only for the services running on this PC.
+- Before enabling account credentials, apply `apps/api/migrations/003_broker_credentials.sql`.
+- Additional brokers use the normalized bridge contract in `docs/broker_bridges.md`; each bridge must be deployed and configured before its platform can connect or trade.

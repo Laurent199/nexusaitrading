@@ -42,7 +42,7 @@ export default function MobileNav() {
             role="dialog"
             aria-modal="true"
             aria-label="More navigation"
-            className="absolute inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] rounded-lg border border-nexus-border bg-nexus-panel p-2 shadow-2xl"
+            className="absolute inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] rounded-lg border border-nexus-border bg-nexus-panel/95 p-2 shadow-2xl backdrop-blur-xl"
             onClick={(event) => event.stopPropagation()}
           >
             <nav className="grid grid-cols-2 gap-1" aria-label="More pages">

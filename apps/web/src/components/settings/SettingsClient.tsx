@@ -117,7 +117,7 @@ export default function SettingsClient() {
               {saved && <p role="status" className="text-xs text-bull">Saved.</p>}
               <button
                 type="submit"
-                className="min-h-11 w-full rounded bg-nexus-text px-4 text-sm font-semibold text-nexus-bg hover:opacity-90"
+                className="btn-primary min-h-11 w-full rounded px-4 text-sm"
               >
                 Save Profile
               </button>

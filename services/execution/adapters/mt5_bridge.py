@@ -66,6 +66,22 @@ async def get_positions(client: httpx.AsyncClient | None = None) -> list[dict]:
     return resp.json().get("positions", [])
 
 
+async def get_historical_data(
+    symbol: str,
+    timeframe: str,
+    limit: int = 500,
+    client: httpx.AsyncClient | None = None,
+) -> list[dict]:
+    path = f"/candles/{symbol.replace('/', '')}/{timeframe.upper()}"
+    if client is not None:
+        resp = await client.get(f"{settings.mt5_bridge_url}{path}", params={"n": limit})
+    else:
+        async with httpx.AsyncClient(timeout=15) as c:
+            resp = await c.get(f"{settings.mt5_bridge_url}{path}", params={"n": limit})
+    resp.raise_for_status()
+    return resp.json().get("candles", [])
+
+
 async def get_spec(symbol: str, client: httpx.AsyncClient | None = None) -> dict | None:
     sym = symbol.replace("/", "")
     try:

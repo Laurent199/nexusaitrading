@@ -116,7 +116,7 @@ export default function PwaInstallButton() {
               {pwa.canInstall && (
                 <button
                   onClick={() => void install()}
-                  className="min-h-11 flex-1 rounded bg-bull px-4 text-sm font-semibold text-white transition hover:bg-bull/90"
+                  className="btn-primary min-h-11 flex-1 rounded px-4 text-sm"
                 >
                   Install
                 </button>

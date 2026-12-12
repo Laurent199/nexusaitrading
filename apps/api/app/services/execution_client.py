@@ -14,10 +14,14 @@ if str(_SERVICES) not in sys.path:
     sys.path.insert(0, str(_SERVICES))
 
 from execution.adapters import mt5_bridge  # noqa: E402
+from execution.bridge_service import BrokerNotConfigured, bridge_service, normalize_platform  # noqa: E402
 from execution.gateway.gateway import dispatch_close, dispatch_market_order  # noqa: E402
 
 __all__ = [
     "dispatch_market_order",
     "dispatch_close",
+    "bridge_service",
+    "BrokerNotConfigured",
+    "normalize_platform",
     "mt5_bridge",
 ]

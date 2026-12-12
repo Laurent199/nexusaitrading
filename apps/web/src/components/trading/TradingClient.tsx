@@ -14,6 +14,8 @@ interface TradingAccount {
   created_at: string;
 }
 
+type BrokerPlatform = "mt4" | "mt5" | "ctrader" | "ibkr" | "oanda";
+
 interface ExecSettings {
   account_id: string;
   enabled: boolean;
@@ -34,7 +36,10 @@ interface Order {
 }
 
 interface Position {
-  ticket: number;
+  ticket: number | string;
+  account_id: string;
+  platform: string;
+  account_reference: string | null;
   symbol: string;
   type: string;
   volume: number;
@@ -65,6 +70,7 @@ interface AccountInfo {
 }
 
 interface AccountSummary {
+  platform: string | null;
   account: AccountInfo | null;
   floating_pnl: number;
   open_positions: number;
@@ -146,8 +152,14 @@ export default function TradingClient() {
   const [settingsAccountId, setSettingsAccountId] = useState("");
 
   // connect form
+  const [platform, setPlatform] = useState<BrokerPlatform>("mt5");
   const [broker, setBroker] = useState("");
   const [login, setLogin] = useState("");
+  const [server, setServer] = useState("");
+  const [password, setPassword] = useState("");
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [accessToken, setAccessToken] = useState("");
   const [env, setEnv] = useState("demo");
 
   // manual order form
@@ -205,19 +217,47 @@ export default function TradingClient() {
   const connect = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const credentials: Record<string, string> = {};
+    if (platform === "mt4" || platform === "mt5") {
+      credentials.account_number = login;
+      credentials.server = server;
+      credentials.password = password;
+    } else if (platform === "ctrader") {
+      credentials.account_id = login;
+      credentials.client_id = clientId;
+      credentials.client_secret = clientSecret;
+      credentials.access_token = accessToken;
+    } else if (platform === "oanda") {
+      credentials.account_id = login;
+      credentials.access_token = accessToken;
+    } else {
+      credentials.account_id = login;
+      credentials.username = clientId;
+      credentials.password = password;
+      credentials.server = server;
+    }
+    Object.keys(credentials).forEach((key) => {
+      if (!credentials[key]) delete credentials[key];
+    });
     try {
       await api("/accounts/connect", {
         method: "POST",
         body: JSON.stringify({
-          platform: "mt5",
+          platform,
           broker_name: broker || null,
           account_reference: login || null,
           environment: env,
+          credentials,
         }),
       });
       setBroker("");
       setLogin("");
-      flash("Account registered — click VERIFY to confirm the bridge session.");
+      setServer("");
+      setPassword("");
+      setClientId("");
+      setClientSecret("");
+      setAccessToken("");
+      flash(`${platform.toUpperCase()} account registered — click VERIFY to confirm its bridge session.`);
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Connect failed");
@@ -278,6 +318,7 @@ export default function TradingClient() {
         method: "POST",
         body: JSON.stringify({
           account_id: orderAccount,
+          platform: accounts.find((account) => account.id === orderAccount)?.platform,
           instrument_id: inst.id,
           side: orderSide,
           volume: parseFloat(orderVol),
@@ -394,7 +435,7 @@ export default function TradingClient() {
         <div className="rounded border border-nexus-border bg-nexus-panel p-4">
           <div className="mb-3 flex items-center justify-between">
             <span className="text-[10px] uppercase tracking-widest text-nexus-muted">
-              MT5 Account {summary.account?.login ? `· ${summary.account.login}` : ""}
+              {summary.platform?.toUpperCase() ?? "Broker"} Account {summary.account?.login ? `· ${summary.account.login}` : ""}
             </span>
             <span className="text-[10px] text-nexus-muted">
               {summary.account?.server ?? ""} · {summary.account?.currency ?? ""} ·{" "}
@@ -499,27 +540,82 @@ export default function TradingClient() {
       {/* Connect account */}
       <div className="rounded border border-nexus-border bg-nexus-panel p-4">
         <div className="mb-3 text-[10px] uppercase tracking-widest text-nexus-muted">
-          Connect MT5 Account
+          Add Trading Account
         </div>
-        <form onSubmit={connect} className="grid gap-3 sm:grid-cols-4">
+        <form onSubmit={connect} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <div>
-            <label className={labelCls}>Broker</label>
-            <input value={broker} onChange={(e) => setBroker(e.target.value)} placeholder="MetaQuotes-Demo" className={inputCls} />
+            <label htmlFor="broker-platform" className={labelCls}>Broker / Platform</label>
+            <select
+              id="broker-platform"
+              value={platform}
+              onChange={(event) => {
+                setPlatform(event.target.value as BrokerPlatform);
+                setLogin("");
+                setServer("");
+                setPassword("");
+                setClientId("");
+                setClientSecret("");
+                setAccessToken("");
+              }}
+              className={inputCls}
+            >
+              <option value="mt5">MetaTrader 5</option>
+              <option value="mt4">MetaTrader 4</option>
+              <option value="ctrader">cTrader</option>
+              <option value="ibkr">Interactive Brokers</option>
+              <option value="oanda">OANDA</option>
+            </select>
           </div>
           <div>
-            <label className={labelCls}>Account login</label>
-            <input value={login} onChange={(e) => setLogin(e.target.value)} placeholder="116891266" className={inputCls} />
+            <label htmlFor="broker-name" className={labelCls}>Broker name</label>
+            <input id="broker-name" value={broker} onChange={(e) => setBroker(e.target.value)} placeholder="Optional" className={inputCls} />
           </div>
           <div>
-            <label className={labelCls}>Environment</label>
-            <select value={env} onChange={(e) => setEnv(e.target.value)} className={inputCls}>
+            <label htmlFor="broker-account-id" className={labelCls}>
+              {platform === "mt4" || platform === "mt5" ? "Account number" : "Account ID"}
+            </label>
+            <input id="broker-account-id" value={login} onChange={(e) => setLogin(e.target.value)} required placeholder="Account identifier" className={inputCls} />
+          </div>
+          {(platform === "mt4" || platform === "mt5" || platform === "ibkr") && (
+            <div>
+              <label htmlFor="broker-server" className={labelCls}>{platform === "ibkr" ? "Gateway / Server" : "Broker server"}</label>
+              <input id="broker-server" value={server} onChange={(e) => setServer(e.target.value)} required={platform !== "ibkr"} placeholder={platform === "ibkr" ? "127.0.0.1:7497" : "Broker server name"} className={inputCls} />
+            </div>
+          )}
+          {(platform === "mt4" || platform === "mt5" || platform === "ibkr") && (
+            <div>
+              <label htmlFor="broker-password" className={labelCls}>{platform === "ibkr" ? "Password" : "Trading password"}</label>
+              <input id="broker-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required className={inputCls} />
+            </div>
+          )}
+          {platform === "ctrader" && (
+            <>
+              <div>
+                <label htmlFor="ctrader-client-id" className={labelCls}>Client ID</label>
+                <input id="ctrader-client-id" value={clientId} onChange={(e) => setClientId(e.target.value)} required className={inputCls} />
+              </div>
+              <div>
+                <label htmlFor="ctrader-client-secret" className={labelCls}>Client secret</label>
+                <input id="ctrader-client-secret" type="password" autoComplete="new-password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} required className={inputCls} />
+              </div>
+            </>
+          )}
+          {(platform === "ctrader" || platform === "oanda") && (
+            <div>
+              <label htmlFor="broker-access-token" className={labelCls}>{platform === "oanda" ? "API token" : "Access token"}</label>
+              <input id="broker-access-token" type="password" autoComplete="new-password" value={accessToken} onChange={(e) => setAccessToken(e.target.value)} required className={inputCls} />
+            </div>
+          )}
+          <div>
+            <label htmlFor="broker-environment" className={labelCls}>Environment</label>
+            <select id="broker-environment" value={env} onChange={(e) => setEnv(e.target.value)} className={inputCls}>
               <option value="demo">Demo</option>
               <option value="live">Live</option>
             </select>
           </div>
           <div className="flex items-end">
             <button className="w-full rounded border border-nexus-border px-3 py-1.5 text-xs font-semibold text-nexus-text hover:border-bull">
-              CONNECT
+              ADD ACCOUNT
             </button>
           </div>
         </form>
@@ -534,6 +630,12 @@ export default function TradingClient() {
         <div className="mb-3 text-[10px] uppercase tracking-widest text-nexus-muted">
           Accounts &amp; Automation
         </div>
+        {platform === "ibkr" && (
+          <div>
+            <label htmlFor="broker-username" className={labelCls}>Username</label>
+            <input id="broker-username" value={clientId} onChange={(e) => setClientId(e.target.value)} required className={inputCls} />
+          </div>
+        )}
         {accounts.length === 0 ? (
           <p className="text-sm text-nexus-muted">No accounts connected yet.</p>
         ) : (
@@ -580,7 +682,7 @@ export default function TradingClient() {
                           type="checkbox"
                           checked={s.enabled}
                           onChange={(e) => patchSetting(a.id, { enabled: e.target.checked })}
-                          className="accent-[#16A36A]"
+                          className="accent-[#34D399]"
                         />
                         Auto-trade
                       </label>
@@ -643,7 +745,7 @@ export default function TradingClient() {
             <input type="number" step="0.01" min="0.01" value={orderVol} onChange={(e) => setOrderVol(e.target.value)} className={inputCls} />
           </div>
           <div className="flex items-end gap-2">
-            <button className="flex-1 rounded bg-nexus-text py-1.5 text-xs font-semibold text-nexus-bg hover:opacity-90">
+            <button className="btn-primary flex-1 rounded px-4 py-2 text-xs">
               PLACE ORDER
             </button>
           </div>
@@ -681,7 +783,12 @@ export default function TradingClient() {
             <tbody>
               {positions.map((p) => (
                 <tr key={p.ticket} className="border-t border-nexus-border/50">
-                  <td className="py-1.5">{p.symbol}</td>
+                  <td className="py-1.5">
+                    <div>{p.symbol}</div>
+                    <div className="text-[10px] uppercase text-nexus-muted">
+                      {p.platform} · {p.account_reference ?? p.account_id.slice(0, 8)}
+                    </div>
+                  </td>
                   <td className={p.type === "BUY" ? "text-bull" : "text-bear"}>{p.type}</td>
                   <td className="py-1.5 text-right">{p.volume}</td>
                   <td className="py-1.5 text-right">{p.price_open}</td>
@@ -694,7 +801,7 @@ export default function TradingClient() {
                       onClick={async () => {
                         setError(null);
                         try {
-                          await api(`/trading/close-position/${p.ticket}`, { method: "POST" });
+                          await api(`/trading/close-position/${p.ticket}?account_id=${p.account_id}`, { method: "POST" });
                         } catch (err) {
                           setError(err instanceof Error ? err.message : "Close failed");
                         }

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,6 +9,7 @@ from app.dependencies import get_current_user, get_db
 from app.models import Instrument, User
 from app.models.trading import ExecutionSetting, Order, Trade, TradingAccount
 from app.schemas.trading import OrderOut, OrderRequest
+from app.security.broker_credentials import decrypt_credentials
 from app.services import execution_client
 from app.services.risk_service import RiskRejection, check_order_request
 
@@ -22,6 +23,15 @@ async def _get_owned_account(db: AsyncSession, user: User, account_id: uuid.UUID
     return account
 
 
+async def _account_adapter(account: TradingAccount):
+    adapter = execution_client.bridge_service.for_platform(account.platform)
+    credentials = decrypt_credentials(account.broker_credentials_encrypted)
+    if account.account_reference:
+        credentials.setdefault("account_number", account.account_reference)
+    await adapter.connect(str(account.id), credentials)
+    return adapter
+
+
 @router.post("/execute", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
 async def execute_order(
     body: OrderRequest,
@@ -29,6 +39,12 @@ async def execute_order(
     db: AsyncSession = Depends(get_db),
 ):
     account = await _get_owned_account(db, user, body.account_id)
+    if body.platform and execution_client.normalize_platform(body.platform) != account.platform:
+        raise HTTPException(422, "platform must match the selected trading account")
+    try:
+        broker = await _account_adapter(account)
+    except Exception as exc:
+        raise HTTPException(503, f"{account.platform.upper()} account is unavailable: {exc}") from exc
     exec_settings = await db.scalar(
         select(ExecutionSetting)
         .where(ExecutionSetting.account_id == account.id)
@@ -73,9 +89,11 @@ async def execute_order(
             .join(Order, Order.id == Trade.order_id)
             .where(Order.account_id == account.id, Trade.closed_at >= day_start)
         )
-        acct = await execution_client.mt5_bridge.get_account()
+        acct = await broker.get_account_info(str(account.id))
         equity = float(acct["equity"]) if acct and acct.get("equity") else 0.0
-        if equity > 0 and float(today_pnl) <= -(equity * daily_limit / 100.0):
+        if equity <= 0:
+            raise HTTPException(503, "Broker equity unavailable; cannot enforce the daily loss limit")
+        if float(today_pnl) <= -(equity * daily_limit / 100.0):
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 f"Daily loss limit reached ({float(today_pnl):.2f} <= -{equity * daily_limit / 100:.2f})",
@@ -107,6 +125,8 @@ async def execute_order(
         volume=float(order.volume),
         sl=body.sl,
         tp=body.tp,
+        platform=account.platform,
+        account_id=str(account.id),
     )
     if result.ok:
         order.status = "filled"
@@ -138,16 +158,18 @@ async def close_position(
     if order.status != "filled":
         raise HTTPException(409, f"Order is {order.status}, not an open position")
 
-    instrument = await db.get(Instrument, order.instrument_id)
-    symbol = (instrument.symbol if instrument else "").replace("/", "")
-    positions = await execution_client.mt5_bridge.get_positions()
-    match = next(
-        (p for p in positions if p["symbol"].upper() == symbol.upper() and p["type"] == order.side),
-        None,
+    account = await _get_owned_account(db, user, order.account_id)
+    if not order.broker_order_reference:
+        raise HTTPException(409, "Order has no broker position reference")
+    try:
+        await _account_adapter(account)
+    except Exception as exc:
+            raise HTTPException(503, f"{account.platform.upper()} account is unavailable: {exc}") from exc
+    result = await execution_client.dispatch_close(
+        order.broker_order_reference,
+        platform=account.platform,
+        account_id=str(account.id),
     )
-    if match is None:
-        raise HTTPException(404, "No open broker position matches this order")
-    result = await execution_client.dispatch_close(match["ticket"])
     if not result.ok:
         raise HTTPException(502, f"Close rejected: {result.error}")
 
@@ -159,7 +181,11 @@ async def close_position(
         # contract-size/quote-currency conversion makes client-side math unreliable.
     order.status = "closed"
     await db.commit()
-    return {"detail": "Position closed", "order_id": str(order_id), "ticket": match["ticket"]}
+    return {
+        "detail": "Position closed",
+        "order_id": str(order_id),
+        "ticket": order.broker_order_reference,
+    }
 
 
 @router.get("/orders", response_model=list[OrderOut])
@@ -182,33 +208,73 @@ async def list_orders(user: User = Depends(get_current_user), db: AsyncSession =
 
 
 @router.post("/close-all")
-async def close_all_positions(user: User = Depends(get_current_user)):
-    """Close every open broker position (panic / end-of-session control)."""
-    positions = await execution_client.mt5_bridge.get_positions()
+async def close_all_positions(
+    user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
+    """Close every open position across the user's configured broker accounts."""
+    accounts = list(
+        await db.scalars(select(TradingAccount).where(TradingAccount.user_id == user.id))
+    )
     results = []
-    for p in positions:
-        r = await execution_client.dispatch_close(p["ticket"])
-        results.append({"ticket": p["ticket"], "symbol": p["symbol"], "ok": r.ok})
+    for account in accounts:
+        try:
+            adapter = await _account_adapter(account)
+            account_positions = await adapter.get_positions(str(account.id))
+        except Exception as exc:
+            results.append({"account_id": str(account.id), "ok": False, "error": str(exc)})
+            continue
+        for position in account_positions:
+            position_id = position.get("ticket") or position.get("id") or position.get("position_id")
+            if position_id is None:
+                results.append({"account_id": str(account.id), "ok": False, "error": "Position has no identifier"})
+                continue
+            result = await execution_client.dispatch_close(
+                position_id, platform=account.platform, account_id=str(account.id)
+            )
+            results.append({
+                "account_id": str(account.id),
+                "platform": account.platform,
+                "ticket": position_id,
+                "symbol": position.get("symbol"),
+                "ok": result.ok,
+                "error": result.error,
+            })
     return {"closed": results}
 
 
 @router.post("/close-position/{ticket}")
 async def close_broker_position(
     ticket: int,
+    account_id: uuid.UUID,
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
-    result = await execution_client.dispatch_close(ticket)
+    account = await _get_owned_account(db, user, account_id)
+    try:
+        await _account_adapter(account)
+    except Exception as exc:
+        raise HTTPException(503, f"{account.platform.upper()} account is unavailable: {exc}") from exc
+    result = await execution_client.dispatch_close(
+        ticket, platform=account.platform, account_id=str(account.id)
+    )
     if not result.ok:
         raise HTTPException(502, f"Close rejected: {result.error}")
     return {"detail": "Position closed", "ticket": ticket}
 
 
 @router.get("/summary")
-async def account_summary(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """MT5-style account snapshot: broker balance/equity/margin + trade stats."""
-    account_row = await db.scalar(
-        select(TradingAccount).where(TradingAccount.user_id == user.id).limit(1)
-    )
+async def account_summary(
+    account_id: uuid.UUID | None = None,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Broker account snapshot and trade stats for one owned account."""
+    if account_id is not None:
+        account_row = await _get_owned_account(db, user, account_id)
+    else:
+        account_row = await db.scalar(
+            select(TradingAccount).where(TradingAccount.user_id == user.id).limit(1)
+        )
     account_id = account_row.id if account_row else None
 
     stats = {"closed_trades": 0, "wins": 0, "losses": 0, "win_rate": None,
@@ -244,37 +310,24 @@ async def account_summary(user: User = Depends(get_current_user), db: AsyncSessi
             "today_pnl": round(float(today_pnl or 0), 2),
         }
 
-    broker = await execution_client.mt5_bridge.get_account()
+    adapter = None
+    broker = None
+    if account_row is not None:
+        try:
+            adapter = await _account_adapter(account_row)
+            broker = await adapter.get_account_info(str(account_row.id))
+        except Exception:
+            broker = None
     try:
-        positions = await execution_client.mt5_bridge.get_positions()
+        positions = await adapter.get_positions(str(account_row.id)) if adapter and account_row else []
     except Exception:
         positions = []
     floating = round(sum(float(p.get("profit", 0)) for p in positions), 2)
 
-    # Broker-side history stats (MT5 deals), independent of DB trade rows
+    # Broker-side deal history is platform-specific; normalized DB trades are universal.
     broker_stats = None
-    try:
-        deals = await execution_client.mt5_bridge.get_deals(hours=24 * 30)
-        out_deals = [d for d in deals if d.get("entry") in ("OUT", "OUT_BY", "INOUT")]
-        if out_deals:
-            pnls = [
-                float(d.get("profit", 0)) + float(d.get("commission", 0)) + float(d.get("swap", 0)) + float(d.get("fee", 0))
-                for d in out_deals
-            ]
-            wins = sum(1 for p in pnls if p > 0)
-            losses = sum(1 for p in pnls if p < 0)
-            closed = len(pnls)
-            broker_stats = {
-                "closed_trades": closed,
-                "wins": wins,
-                "losses": losses,
-                "win_rate": round(wins / closed, 4) if closed else None,
-                "total_pnl": round(sum(pnls), 2),
-            }
-    except Exception:
-        pass
-
     return {
+        "platform": account_row.platform if account_row else None,
         "account": broker,
         "floating_pnl": floating,
         "open_positions": len(positions),
@@ -285,11 +338,32 @@ async def account_summary(user: User = Depends(get_current_user), db: AsyncSessi
 
 
 @router.get("/positions")
-async def positions(user: User = Depends(get_current_user)):
-    try:
-        rows = await execution_client.mt5_bridge.get_positions()
-    except Exception:
-        rows = []
+async def positions(
+    account_id: uuid.UUID | None = Query(default=None),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    accounts = (
+        [await _get_owned_account(db, user, account_id)]
+        if account_id is not None
+        else list(await db.scalars(select(TradingAccount).where(TradingAccount.user_id == user.id)))
+    )
+    rows = []
+    for account in accounts:
+        try:
+            adapter = await _account_adapter(account)
+            account_positions = await adapter.get_positions(str(account.id))
+        except Exception:
+            continue
+        rows.extend(
+            {
+                **position,
+                "account_id": str(account.id),
+                "platform": account.platform,
+                "account_reference": account.account_reference,
+            }
+            for position in account_positions
+        )
     return {"positions": rows}
 
 

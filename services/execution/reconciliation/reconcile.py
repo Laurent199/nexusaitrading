@@ -14,7 +14,6 @@ Run from apps/api so .env resolves:
 import asyncio
 import os
 import sys
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,8 +24,6 @@ for p in (_REPO / "services", _REPO / "apps" / "api"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from execution.adapters import mt5_bridge  # noqa: E402
-
 _env = _REPO / "apps" / "api" / ".env"
 if _env.exists():
     for _line in _env.read_text().splitlines():
@@ -34,6 +31,8 @@ if _env.exists():
         if _line and not _line.startswith("#") and "=" in _line:
             _k, _v = _line.split("=", 1)
             os.environ.setdefault(_k.strip(), _v.strip())
+
+from execution.bridge_service import bridge_service  # noqa: E402
 
 INTERVAL = int(os.environ.get("RECONCILE_INTERVAL", "60"))
 
@@ -45,9 +44,11 @@ def _dsn() -> str:
 async def pending_trades(conn: asyncpg.Connection) -> list[dict]:
     rows = await conn.fetch(
         """
-        SELECT o.id AS order_id, o.broker_order_reference, t.id AS trade_id
+         SELECT o.id AS order_id, o.broker_order_reference, o.account_id,
+             ta.platform, t.id AS trade_id
         FROM orders o
         JOIN trades t ON t.order_id = o.id
+         JOIN trading_accounts ta ON ta.id = o.account_id
         WHERE o.broker_order_reference IS NOT NULL
           AND t.profit_loss IS NULL
           AND t.closed_at IS NULL
@@ -60,7 +61,10 @@ async def reconcile_once(conn: asyncpg.Connection) -> list[str]:
     outcomes = []
     for row in await pending_trades(conn):
         try:
-            deals = await mt5_bridge.get_position_deals(int(row["broker_order_reference"]))
+            adapter = bridge_service.for_platform(row["platform"])
+            deals = await adapter.get_position_deals(
+                str(row["account_id"]), str(row["broker_order_reference"])
+            )
         except Exception as e:  # noqa: BLE001
             outcomes.append(f"bridge error for {row['broker_order_reference']}: {e}")
             continue

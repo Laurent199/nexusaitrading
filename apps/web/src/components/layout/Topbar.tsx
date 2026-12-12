@@ -27,7 +27,7 @@ export default function Topbar() {
   }, []);
 
   return (
-    <header className="flex min-h-12 items-center justify-between border-b border-nexus-border bg-nexus-panel px-3 pt-[env(safe-area-inset-top)] sm:px-4">
+    <header className="flex min-h-12 items-center justify-between border-b border-nexus-border bg-nexus-panel/80 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xl sm:px-4">
       <div className="flex items-center gap-4 text-xs text-nexus-muted">
         <span className="flex items-center gap-1.5">
           <span

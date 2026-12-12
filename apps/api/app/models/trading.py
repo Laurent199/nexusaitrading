@@ -13,9 +13,10 @@ class TradingAccount(TimestampMixin, Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
-    platform: Mapped[str] = mapped_column(String(10))  # mt4 | mt5
+    platform: Mapped[str] = mapped_column(String(24))
     broker_name: Mapped[str | None] = mapped_column(String(100))
     account_reference: Mapped[str | None] = mapped_column(String(100))
+    broker_credentials_encrypted: Mapped[str | None] = mapped_column(Text)
     environment: Mapped[str] = mapped_column(String(20), default="demo")
     connection_status: Mapped[str] = mapped_column(String(20), default="disconnected")
 
