@@ -226,7 +226,10 @@ async def account_summary(user: User = Depends(get_current_user), db: AsyncSessi
         }
 
     broker = await execution_client.mt5_bridge.get_account()
-    positions = await execution_client.mt5_bridge.get_positions()
+    try:
+        positions = await execution_client.mt5_bridge.get_positions()
+    except Exception:
+        positions = []
     floating = round(sum(float(p.get("profit", 0)) for p in positions), 2)
 
     # Broker-side history stats (MT5 deals), independent of DB trade rows
