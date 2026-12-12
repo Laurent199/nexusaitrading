@@ -30,7 +30,9 @@ async def execute_order(
 ):
     account = await _get_owned_account(db, user, body.account_id)
     exec_settings = await db.scalar(
-        select(ExecutionSetting).where(ExecutionSetting.account_id == account.id)
+        select(ExecutionSetting)
+        .where(ExecutionSetting.account_id == account.id)
+        .with_for_update()
     )
     if not body.manual:
         # Signal-driven order: full automation gates apply
@@ -43,6 +45,23 @@ async def execute_order(
         # account-level daily loss limit still does.
         if exec_settings is None:
             exec_settings = ExecutionSetting(account_id=account.id)
+
+    max_positions = int(
+        exec_settings.max_open_positions
+        if exec_settings and exec_settings.max_open_positions is not None
+        else 3
+    )
+    open_positions = await db.scalar(
+        select(func.count(Order.id)).where(
+            Order.account_id == account.id,
+            Order.status.in_(("pending", "submitted", "filled")),
+        )
+    )
+    if int(open_positions or 0) >= max_positions:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"Maximum open positions reached ({max_positions}) for this account",
+        )
 
     # Daily loss limit: realized P/L today vs equity * max_daily_loss_percent
     daily_limit = float(exec_settings.max_daily_loss_percent or 0)

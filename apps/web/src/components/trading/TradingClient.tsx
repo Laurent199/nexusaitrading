@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { api, getToken, hasToken, subscribeToToken } from "@/lib/api";
+import RiskSettingsPanel from "./RiskSettingsPanel";
 
 interface TradingAccount {
   id: string;
@@ -97,6 +98,40 @@ const inputCls =
   "w-full rounded border border-nexus-border bg-nexus-bg px-2 py-1.5 font-mono text-xs text-nexus-text outline-none focus:border-nexus-muted";
 const labelCls = "text-[10px] uppercase tracking-widest text-nexus-muted";
 
+type TradingTab = "trading" | "account-settings";
+
+function TradingTabs({
+  activeTab,
+  onChange,
+}: {
+  activeTab: TradingTab;
+  onChange: (tab: TradingTab) => void;
+}) {
+  return (
+    <nav aria-label="Trading sections" className="flex gap-1 border-b border-nexus-border">
+      {([
+        ["trading", "Trading"],
+        ["account-settings", "Account Settings"],
+      ] as const).map(([tab, label]) => (
+        <button
+          key={tab}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === tab}
+          onClick={() => onChange(tab)}
+          className={`min-h-11 border-b-2 px-4 text-sm transition ${
+            activeTab === tab
+              ? "border-bull text-nexus-text"
+              : "border-transparent text-nexus-muted hover:text-nexus-text"
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 export default function TradingClient() {
   const [accounts, setAccounts] = useState<TradingAccount[]>([]);
   const [settings, setSettings] = useState<Record<string, ExecSettings>>({});
@@ -107,6 +142,8 @@ export default function TradingClient() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const authed = useSyncExternalStore(subscribeToToken, hasToken, () => false);
+  const [activeTab, setActiveTab] = useState<TradingTab>("trading");
+  const [settingsAccountId, setSettingsAccountId] = useState("");
 
   // connect form
   const [broker, setBroker] = useState("");
@@ -124,6 +161,9 @@ export default function TradingClient() {
     api<TradingAccount[]>("/accounts")
       .then(async (list) => {
         setAccounts(list);
+        setSettingsAccountId((current) =>
+          list.some((account) => account.id === current) ? current : list[0]?.id ?? "",
+        );
         const map: Record<string, ExecSettings> = {};
         await Promise.all(
           list.map((a) =>
@@ -261,8 +301,57 @@ export default function TradingClient() {
     );
   }
 
+  if (activeTab === "account-settings") {
+    const selectedAccount = accounts.find((account) => account.id === settingsAccountId);
+    return (
+      <div className="space-y-4">
+        <TradingTabs activeTab={activeTab} onChange={setActiveTab} />
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-xs text-nexus-muted">
+          <button type="button" onClick={() => setActiveTab("trading")} className="min-h-11 text-nexus-muted hover:text-nexus-text">Trading</button>
+          <span aria-hidden="true">/</span>
+          <span>Account Settings</span>
+          <span aria-hidden="true">/</span>
+          <span className="text-nexus-text">Risk Management</span>
+        </nav>
+        <div className="flex flex-col gap-3 rounded border border-nexus-border bg-nexus-panel p-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="text-base font-semibold text-nexus-text">Risk Management</h1>
+            <p className="mt-1 text-sm text-nexus-muted">Configure limits separately for each connected account.</p>
+          </div>
+          {accounts.length > 0 && (
+            <label className="w-full sm:max-w-sm">
+              <span className={`${labelCls} mb-1 block`}>Trading account</span>
+              <select
+                value={settingsAccountId}
+                onChange={(event) => setSettingsAccountId(event.target.value)}
+                className={inputCls}
+                aria-label="Select trading account for risk settings"
+              >
+                {accounts.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {[account.platform.toUpperCase(), account.broker_name, account.account_reference, account.environment]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        {selectedAccount ? (
+          <RiskSettingsPanel key={selectedAccount.id} account={selectedAccount} />
+        ) : (
+          <div className="rounded border border-nexus-border bg-nexus-panel p-5 text-sm text-nexus-muted">
+            No trading accounts are connected yet. Connect an account in Trading before configuring risk limits.
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
+      <TradingTabs activeTab={activeTab} onChange={setActiveTab} />
       <div className="flex items-center justify-between">
         <h1 className="text-sm font-semibold uppercase tracking-widest text-nexus-muted">
           Trading
@@ -485,71 +574,29 @@ export default function TradingClient() {
                     </span>
                   </div>
                   {s && (
-                    <div className="mt-3 grid gap-3 border-t border-nexus-border/50 pt-3 sm:grid-cols-5">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-nexus-border/50 pt-3">
                       <label className="flex items-center gap-2 text-xs text-nexus-text">
                         <input
                           type="checkbox"
                           checked={s.enabled}
-                          onChange={(e) =>
-                            patchSetting(a.id, {
-                              enabled: e.target.checked,
-                              // Auto-trade requires no per-order confirmation
-                              require_confirmation: e.target.checked
-                                ? false
-                                : s.require_confirmation,
-                            })
-                          }
+                          onChange={(e) => patchSetting(a.id, { enabled: e.target.checked })}
                           className="accent-[#16A36A]"
                         />
                         Auto-trade
                       </label>
-                      <label className="text-[10px] text-nexus-muted">
-                        Max risk %
-                        <input
-                          type="number"
-                          step="0.1"
-                          defaultValue={s.max_risk_percent}
-                          onBlur={(e) =>
-                            patchSetting(a.id, { max_risk_percent: parseFloat(e.target.value) })
-                          }
-                          className={inputCls}
-                        />
-                      </label>
-                      <label className="text-[10px] text-nexus-muted">
-                        Daily loss %
-                        <input
-                          type="number"
-                          step="0.1"
-                          defaultValue={s.max_daily_loss_percent}
-                          onBlur={(e) =>
-                            patchSetting(a.id, { max_daily_loss_percent: parseFloat(e.target.value) })
-                          }
-                          className={inputCls}
-                        />
-                      </label>
-                      <label className="text-[10px] text-nexus-muted">
-                        Max positions
-                        <input
-                          type="number"
-                          step="1"
-                          defaultValue={s.max_open_positions}
-                          onBlur={(e) =>
-                            patchSetting(a.id, { max_open_positions: parseInt(e.target.value) })
-                          }
-                          className={inputCls}
-                        />
-                      </label>
-                      <label className="flex items-center gap-2 text-xs text-nexus-text">
-                        <input
-                          type="checkbox"
-                          checked={s.require_confirmation}
-                          onChange={(e) =>
-                            patchSetting(a.id, { require_confirmation: e.target.checked })
-                          }
-                          className="accent-[#DC5353]"
-                        />
-                        Confirm req.
-                      </label>
+                      <p className="text-xs text-nexus-muted">
+                        Risk {s.max_risk_percent}% · Daily stop {s.max_daily_loss_percent}% · Max {s.max_open_positions} positions
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsAccountId(a.id);
+                          setActiveTab("account-settings");
+                        }}
+                        className="min-h-11 rounded border border-bull/50 px-3 text-xs font-semibold text-bull transition hover:bg-bull/10"
+                      >
+                        Account Settings
+                      </button>
                     </div>
                   )}
                 </li>

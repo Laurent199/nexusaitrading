@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 
 class AccountConnect(BaseModel):
@@ -25,10 +25,17 @@ class AccountOut(BaseModel):
 
 class ExecutionSettingsIn(BaseModel):
     enabled: bool | None = None
-    max_risk_percent: float | None = None
-    max_daily_loss_percent: float | None = None
-    max_open_positions: int | None = None
+    max_risk_percent: float | None = Field(default=None, ge=0.1, le=100)
+    max_daily_loss_percent: float | None = Field(default=None, ge=0, le=100)
+    max_open_positions: int | None = Field(default=None, ge=1, le=100)
     require_confirmation: bool | None = None
+
+    @model_validator(mode="after")
+    def reject_null_numeric_limits(self):
+        for field in ("max_risk_percent", "max_daily_loss_percent", "max_open_positions"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
 
 
 class ExecutionSettingsOut(BaseModel):
