@@ -1,17 +1,29 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
 
 const TOKEN_KEY = "nexus_token";
+const SESSION_TOKEN_KEY = "nexus_token_session";
 const TOKEN_CHANGE_EVENT = "nexus-token-change";
 
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_KEY);
+  return (
+    window.localStorage.getItem(TOKEN_KEY) ??
+    window.sessionStorage.getItem(SESSION_TOKEN_KEY)
+  );
 }
 
-export function setToken(token: string | null) {
+export function setToken(token: string | null, remember = true) {
   if (typeof window === "undefined") return;
-  if (token) window.localStorage.setItem(TOKEN_KEY, token);
-  else window.localStorage.removeItem(TOKEN_KEY);
+  if (!token) {
+    window.localStorage.removeItem(TOKEN_KEY);
+    window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  } else if (remember) {
+    window.localStorage.setItem(TOKEN_KEY, token);
+    window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  } else {
+    window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+    window.localStorage.removeItem(TOKEN_KEY);
+  }
   window.dispatchEvent(new Event(TOKEN_CHANGE_EVENT));
 }
 

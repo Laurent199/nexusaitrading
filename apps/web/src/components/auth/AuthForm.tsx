@@ -53,12 +53,35 @@ function UserIcon() {
   );
 }
 
+const DISPOSABLE_DOMAINS = new Set([
+  "mailinator.com", "guerrillamail.com", "10minutemail.com", "tempmail.com",
+  "temp-mail.org", "yopmail.com", "throwawaymail.com", "maildrop.cc",
+  "dispostable.com", "trashmail.com", "fakeinbox.com", "mintemail.com",
+  "tempinbox.com", "mohmal.com", "emailondeck.com", "tempmailo.com",
+  "tmpmail.org", "tmpmail.net", "emailfake.com", "moakt.com",
+]);
+
+function passwordScore(pw: string): number {
+  let s = 0;
+  if (pw.length >= 8) s++;
+  if (/[a-z]/.test(pw)) s++;
+  if (/[A-Z]/.test(pw)) s++;
+  if (/\d/.test(pw)) s++;
+  if (/[^A-Za-z0-9]/.test(pw)) s++;
+  return s;
+}
+
+const STRENGTH_LABEL = ["", "Weak", "Fair", "Good", "Strong", "Very strong"];
+const STRENGTH_COLOR = ["", "bg-bear", "bg-amber-400", "bg-yellow-300", "bg-bull", "bg-bull"];
+
 export default function AuthForm({ initialMode }: { initialMode: Mode }) {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
@@ -69,7 +92,10 @@ export default function AuthForm({ initialMode }: { initialMode: Mode }) {
   // Prefill referral code from ?ref=CODE (e.g. partner link → register)
   useEffect(() => {
     const ref = new URLSearchParams(window.location.search).get("ref");
-    if (ref) setRefCode(ref.trim().toLowerCase().slice(0, 40));
+    if (!ref) return;
+    const code = ref.trim().toLowerCase().slice(0, 40);
+    const id = setTimeout(() => setRefCode(code), 0);
+    return () => clearTimeout(id);
   }, []);
 
   const isLogin = mode === "login";
@@ -87,9 +113,20 @@ export default function AuthForm({ initialMode }: { initialMode: Mode }) {
     setFieldError(null);
     setSocialNote(null);
 
-    if (mode === "signup" && password.length < 8) {
-      fail("Password must be at least 8 characters", "password");
-      return;
+    if (mode === "signup") {
+      const domain = email.split("@")[1]?.toLowerCase() ?? "";
+      if (!email.includes("@") || !email.includes(".") || DISPOSABLE_DOMAINS.has(domain)) {
+        fail("Please enter a valid, real email address", "email");
+        return;
+      }
+      if (passwordScore(password) < 4) {
+        fail("Password needs 8+ chars with upper, lower, number and symbol", "password");
+        return;
+      }
+      if (password !== confirmPw) {
+        fail("Passwords do not match", "password");
+        return;
+      }
     }
 
     setLoading(true);
@@ -109,7 +146,7 @@ export default function AuthForm({ initialMode }: { initialMode: Mode }) {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
-      setToken(res.access_token);
+      setToken(res.access_token, rememberMe);
       router.push("/dashboard");
     } catch (err) {
       fail(err instanceof Error ? err.message : "Authentication failed");
@@ -198,6 +235,45 @@ export default function AuthForm({ initialMode }: { initialMode: Mode }) {
           icon={<LockIcon />}
           invalid={fieldError === "password"}
         />
+        {!isLogin && password.length > 0 && (
+          <div className="-mt-2">
+            <div className="flex gap-1">
+              {[1, 2, 3, 4, 5].map((i) => (
+                <span
+                  key={i}
+                  className={`h-1 flex-1 rounded-full ${i <= passwordScore(password) ? STRENGTH_COLOR[passwordScore(password)] : "bg-nexus-border"}`}
+                />
+              ))}
+            </div>
+            <p className="mt-1 text-[10px] text-nexus-muted">
+              {STRENGTH_LABEL[passwordScore(password)]} — use 8+ chars with upper, lower, number &amp; symbol
+            </p>
+          </div>
+        )}
+        {!isLogin && (
+          <AuthInput
+            label="Confirm password"
+            type="password"
+            required
+            autoComplete="new-password"
+            placeholder="Repeat your password"
+            value={confirmPw}
+            onChange={setConfirmPw}
+            icon={<LockIcon />}
+            invalid={fieldError === "password" && confirmPw.length > 0 && confirmPw !== password}
+          />
+        )}
+        {isLogin && (
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-nexus-muted">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-nexus-border accent-emerald-500"
+            />
+            Remember me on this device
+          </label>
+        )}
 
         {error && (
           <p className="rounded-lg border border-bear/40 bg-bear/10 px-3 py-2 text-xs text-bear">

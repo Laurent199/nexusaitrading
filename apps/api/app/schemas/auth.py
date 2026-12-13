@@ -1,6 +1,9 @@
+import re
 import uuid
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+_PASSWORD_RE = re.compile(r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$")
 
 
 class RegisterRequest(BaseModel):
@@ -9,6 +12,16 @@ class RegisterRequest(BaseModel):
     full_name: str | None = None
     partner_code: str | None = Field(default=None, max_length=40)
     referral_code: str | None = Field(default=None, max_length=40)
+
+    @field_validator("password")
+    @classmethod
+    def password_strength(cls, v: str) -> str:
+        if not _PASSWORD_RE.match(v):
+            raise ValueError(
+                "Password must be at least 8 characters and include "
+                "uppercase, lowercase, a number, and a symbol"
+            )
+        return v
 
 
 class LoginRequest(BaseModel):
