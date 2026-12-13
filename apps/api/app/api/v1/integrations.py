@@ -9,10 +9,10 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
+from app.dependencies import get_db
 from app.security.broker_credentials import decrypt_credentials
 from app.models.trading import EaCommand, Order, Trade, TradingAccount
 
