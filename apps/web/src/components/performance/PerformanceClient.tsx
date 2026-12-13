@@ -2,7 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { api, getToken } from "@/lib/api";
-import EquityCurve from "@/components/performance/EquityCurve";
+import PerformanceChart, {
+  type EquityPoint,
+  type TradeMark,
+} from "@/components/performance/PerformanceChart";
 
 interface MarketStat {
   symbol: string;
@@ -20,17 +23,13 @@ interface TradingStats {
   profit_factor: number | null;
 }
 
-interface EquityPoint {
-  time: string;
-  cumulative_pnl: number;
-}
-
 interface Performance {
   evaluated: number;
   directional_accuracy: number | null;
   by_market: MarketStat[];
   trading: TradingStats;
   equity_curve: EquityPoint[];
+  trade_marks?: TradeMark[];
 }
 
 function pct(v: number | null | undefined) {
@@ -44,13 +43,15 @@ function pnl(v: number | undefined) {
 
 export default function PerformanceClient() {
   const [data, setData] = useState<Performance | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!getToken()) return;
     api<Performance>("/signals/performance")
       .then(setData)
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
   }, []);
 
   if (!getToken()) {
@@ -61,6 +62,16 @@ export default function PerformanceClient() {
     );
   }
   if (error) return <p className="text-sm text-bear">{error}</p>;
+  if (!data && loading) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-sm font-semibold uppercase tracking-widest text-nexus-muted">
+          Performance
+        </h1>
+        <PerformanceChart points={[]} trades={[]} loading />
+      </div>
+    );
+  }
   if (!data) return <p className="text-sm text-nexus-muted">Loading…</p>;
 
   const t = data.trading ?? ({} as TradingStats);
@@ -76,7 +87,11 @@ export default function PerformanceClient() {
         deal history.
       </p>
 
-      <EquityCurve points={data.equity_curve ?? []} />
+      <PerformanceChart
+        points={data.equity_curve ?? []}
+        trades={data.trade_marks ?? []}
+        loading={loading}
+      />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Evaluated Signals" value={String(data.evaluated)} />

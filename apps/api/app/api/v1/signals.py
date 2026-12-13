@@ -84,6 +84,7 @@ async def performance(db: AsyncSession = Depends(get_db)):
 
     # Realized trading stats from reconciled broker deals
     trading = {}
+    trade_marks = []
     try:
         from app.models.trading import Trade
 
@@ -124,14 +125,19 @@ async def performance(db: AsyncSession = Depends(get_db)):
             )
         ).all()
         equity_curve = []
+        trade_marks = []
         running = 0.0
         for closed_at, pl in curve_rows:
             running += float(pl)
             equity_curve.append(
                 {"time": closed_at.isoformat(), "cumulative_pnl": round(running, 2)}
             )
+            trade_marks.append(
+                {"time": closed_at.isoformat(), "pnl": round(float(pl), 2)}
+            )
     except Exception:
         equity_curve = []
+        trade_marks = []
 
     return {
         "evaluated": total,
@@ -147,6 +153,7 @@ async def performance(db: AsyncSession = Depends(get_db)):
         ],
         "trading": trading,
         "equity_curve": equity_curve,
+        "trade_marks": trade_marks,
     }
 
 

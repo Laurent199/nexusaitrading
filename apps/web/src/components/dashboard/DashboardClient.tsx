@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { api, getToken } from "@/lib/api";
-import CandleChart from "@/components/charts/CandleChart";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { LineStyle } from "lightweight-charts";
+import { api, hasToken, subscribeToToken } from "@/lib/api";
+import ProCandleChart from "@/components/charts/ProCandleChart";
+import TimeframeBar from "@/components/charts/TimeframeBar";
 import SignalBoard from "@/components/signals/SignalBoard";
 import MarketBrowser from "@/components/markets/MarketBrowser";
-import type { Candle, Instrument } from "@/types";
+import type { Candle, Instrument, Quote } from "@/types";
 
 interface AiSignal {
   direction: string;
@@ -16,22 +18,23 @@ interface AiSignal {
     entry_reference: number | null;
     stop_loss: number | null;
     take_profit: number | null;
+    target_price?: number | null;
     target_time: string;
   } | null;
 }
-
-const TIMEFRAMES = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
 
 export default function DashboardClient() {
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [symbol, setSymbol] = useState("EUR/USD");
   const [timeframe, setTimeframe] = useState("M5");
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [loading, setLoading] = useState(true);
   const [aiSignal, setAiSignal] = useState<AiSignal | null>(null);
-  const [authed, setAuthed] = useState(false);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [quoteLive, setQuoteLive] = useState(false);
+  const authed = useSyncExternalStore(subscribeToToken, hasToken, () => false);
 
   useEffect(() => {
-    setAuthed(Boolean(getToken()));
     api<Instrument[]>("/markets")
       .then((list) => {
         setInstruments(list);
@@ -40,22 +43,61 @@ export default function DashboardClient() {
         }
       })
       .catch(() => {});
-  }, []);
+  }, [symbol]);
 
   const loadCandles = useCallback(() => {
     api<Candle[]>(
-      `/markets/${symbol.replace("/", "")}/candles?timeframe=${timeframe}&limit=300`,
+      `/markets/${symbol.replace("/", "")}/candles?timeframe=${timeframe}&limit=500`,
     )
       .then(setCandles)
-      .catch(() => setCandles([]));
+      .catch(() => setCandles([]))
+      .finally(() => setLoading(false));
   }, [symbol, timeframe]);
 
   useEffect(() => {
     loadCandles();
+    const id = setInterval(loadCandles, 30000);
+    return () => clearInterval(id);
+  }, [loadCandles]);
+
+  useEffect(() => {
     api<AiSignal>(`/analysis/${symbol.replace("/", "")}?timeframe=${timeframe}`)
       .then(setAiSignal)
       .catch(() => setAiSignal(null));
-  }, [loadCandles, symbol, timeframe]);
+  }, [symbol, timeframe]);
+
+  // live quote polling for the price line + LIVE badge
+  useEffect(() => {
+    let alive = true;
+    const poll = () => {
+      api<Quote>(`/markets/${symbol.replace("/", "")}/quote`)
+        .then((q) => {
+          if (!alive) return;
+          setQuote(q);
+          setQuoteLive(
+            q.timestamp != null &&
+              Date.now() - new Date(q.timestamp).getTime() < 120_000 &&
+              q.bid != null,
+          );
+        })
+        .catch(() => {});
+    };
+    poll();
+    const id = setInterval(poll, 10000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [symbol]);
+
+  const isLive = quoteLive;
+  const livePrice = quote?.bid != null && quote?.ask != null
+    ? (quote.bid + quote.ask) / 2
+    : quote?.bid ?? null;
+
+  const aiTarget =
+    aiSignal?.signal?.take_profit ?? aiSignal?.signal?.target_price ?? null;
+  const lastClose = candles.length ? Number(candles[candles.length - 1].close) : null;
 
   return (
     <div className="space-y-4">
@@ -77,17 +119,7 @@ export default function DashboardClient() {
               ),
             )}
           </select>
-          <select
-            value={timeframe}
-            onChange={(e) => setTimeframe(e.target.value)}
-            className="rounded border border-nexus-border bg-nexus-panel px-2 py-1 font-mono text-xs text-nexus-text"
-          >
-            {TIMEFRAMES.map((tf) => (
-              <option key={tf} value={tf}>
-                {tf}
-              </option>
-            ))}
-          </select>
+          <TimeframeBar value={timeframe} onChange={setTimeframe} />
         </div>
       </div>
 
@@ -95,7 +127,46 @@ export default function DashboardClient() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          <CandleChart candles={candles} />
+          <div className="mb-1 flex items-center justify-between">
+            <span className="font-mono text-[10px] uppercase tracking-widest text-nexus-muted">
+              {symbol} · {timeframe}
+            </span>
+            <span className="flex items-center gap-2 font-mono text-[11px]">
+              {livePrice != null && (
+                <span className="text-nexus-text">{livePrice.toFixed(5)}</span>
+              )}
+              <span
+                className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase tracking-widest ${
+                  isLive
+                    ? "border-bull/40 bg-bull/10 text-bull"
+                    : "border-nexus-border text-nexus-muted"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${isLive ? "animate-pulse bg-bull" : "bg-nexus-muted"}`}
+                />
+                {isLive ? "Live" : "Offline"}
+              </span>
+            </span>
+          </div>
+          <ProCandleChart
+            candles={candles}
+            loading={loading}
+            livePrice={livePrice}
+            emas={[20, 50]}
+            levelLine={
+              aiTarget != null && lastClose != null
+                ? {
+                    price: aiTarget,
+                    color: "#818cf8",
+                    title: `AI ${aiSignal?.direction === "SELL" ? "target" : "proj"}`,
+                    style: LineStyle.Dashed,
+                  }
+                : livePrice != null
+                  ? { price: livePrice, color: "#34d399", title: "PRICE" }
+                  : null
+            }
+          />
         </div>
         <div className="rounded border border-nexus-border bg-nexus-panel p-4">
           <div className="mb-3 text-[10px] uppercase tracking-widest text-nexus-muted">
@@ -127,7 +198,7 @@ export default function DashboardClient() {
                   </dd>
                   <dt>Target</dt>
                   <dd className="text-right text-nexus-text">
-                    {aiSignal.signal.take_profit?.toFixed(5) ?? "—"}
+                    {(aiSignal.signal.take_profit ?? aiSignal.signal.target_price)?.toFixed(5) ?? "—"}
                   </dd>
                   <dt>Resolves</dt>
                   <dd className="text-right text-nexus-text">

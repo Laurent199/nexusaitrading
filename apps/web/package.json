@@ -9,6 +9,8 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "fancy-canvas": "^2.1.0",
+    "lightweight-charts": "^5.4.0",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

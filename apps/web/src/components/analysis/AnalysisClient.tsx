@@ -3,7 +3,10 @@
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import CandleChart from "@/components/charts/CandleChart";
+import ProCandleChart, { type ChartSignalMarker } from "@/components/charts/ProCandleChart";
+import TimeframeBar from "@/components/charts/TimeframeBar";
+import { snapshotAt, type Ohlc } from "@/components/charts/indicators";
+import WhyPanel from "@/components/analysis/WhyPanel";
 import type { Candle, Instrument, Signal } from "@/types";
 
 interface Analysis {
@@ -31,8 +34,6 @@ interface PerfRow {
   evaluated: number;
   accuracy: number | null;
 }
-
-const TIMEFRAMES = ["M5", "H1"];
 
 function fmt(n: number | null | undefined, digits = 5): string {
   return n != null && Number.isFinite(Number(n)) ? Number(n).toFixed(digits) : "—";
@@ -87,6 +88,10 @@ export default function AnalysisClient() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(() => Date.now());
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [chartEmas, setChartEmas] = useState<number[]>([20, 50]);
+  const [showBB, setShowBB] = useState(true);
+  const [showSR, setShowSR] = useState(true);
 
   useEffect(() => {
     api<Instrument[]>("/markets")
@@ -101,17 +106,15 @@ export default function AnalysisClient() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError(null);
     const sym = symbol.replace("/", "");
     Promise.all([
       api<Analysis>(`/analysis/${sym}?timeframe=${timeframe}`).catch((e) => {
         throw e;
       }),
-      api<Candle[]>(`/markets/${sym}/candles?timeframe=${timeframe}&limit=300`).catch(
+      api<Candle[]>(`/markets/${sym}/candles?timeframe=${timeframe}&limit=1000`).catch(
         () => [] as Candle[],
       ),
-      api<HistoryRow[]>(`/signals/history?symbol=${encodeURIComponent(symbol)}&limit=20`).catch(
+      api<HistoryRow[]>(`/signals/history?symbol=${encodeURIComponent(symbol)}&limit=200`).catch(
         () => [] as HistoryRow[],
       ),
       api<{ by_market: PerfRow[] }>("/signals/performance").catch(() => ({ by_market: [] })),
@@ -178,7 +181,76 @@ export default function AnalysisClient() {
     return { label: "Mixed / transitioning", tone: "warn" as const };
   }, [close, ema20, ema50]);
 
+  const chartOhlc = useMemo<Ohlc[]>(
+    () =>
+      candles.map((c) => ({
+        time: Math.floor(new Date(c.open_time).getTime() / 1000),
+        open: Number(c.open),
+        high: Number(c.high),
+        low: Number(c.low),
+        close: Number(c.close),
+        volume: Number(c.tick_volume ?? 0),
+      })),
+    [candles],
+  );
+
+  const candleIndexAt = (unix: number) => {
+    let idx = -1;
+    for (let i = chartOhlc.length - 1; i >= 0; i--) {
+      if (chartOhlc[i].time <= unix) {
+        idx = i;
+        break;
+      }
+    }
+    return idx;
+  };
+
+  const markers = useMemo<ChartSignalMarker[]>(
+    () =>
+      history
+        .filter(({ signal: s }) => s.timeframe === timeframe && s.direction !== "WAIT")
+        .map(({ signal: s }) => {
+          const idx = candleIndexAt(Math.floor(new Date(s.generated_at).getTime() / 1000));
+          if (idx < 0) return null;
+          return {
+            id: s.id,
+            time: chartOhlc[idx].time,
+            price: s.entry_reference ?? chartOhlc[idx].close,
+            direction: s.direction,
+            confidence:
+              s.direction === "BUY" ? s.probability_up : s.probability_down,
+          };
+        })
+        .filter((m): m is ChartSignalMarker => m != null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [history, timeframe, chartOhlc],
+  );
+
+  const selectedRow = history.find((h) => h.signal.id === selectedId) ?? null;
+  const selectedSnap = useMemo(() => {
+    if (!selectedRow) return null;
+    const idx = candleIndexAt(
+      Math.floor(new Date(selectedRow.signal.generated_at).getTime() / 1000),
+    );
+    return idx >= 0 ? snapshotAt(chartOhlc, idx) : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedRow, chartOhlc]);
+
   const digits = symbol.includes("JPY") ? 3 : symbol.includes("XAU") ? 2 : 5;
+
+  const toggleEma = (p: number) =>
+    setChartEmas((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p].sort((a, b) => a - b)));
+
+  const pickSymbol = (v: string) => {
+    setLoading(true);
+    setError(null);
+    setSymbol(v);
+  };
+  const pickTimeframe = (v: string) => {
+    setLoading(true);
+    setError(null);
+    setTimeframe(v);
+  };
 
   return (
     <div className="space-y-4">
@@ -190,7 +262,7 @@ export default function AnalysisClient() {
         <div className="flex items-center gap-2">
           <select
             value={symbol}
-            onChange={(e) => setSymbol(e.target.value)}
+            onChange={(e) => pickSymbol(e.target.value)}
             className="rounded border border-nexus-border bg-nexus-panel px-2 py-1 font-mono text-sm text-nexus-text"
           >
             {instruments.map((i) => (
@@ -200,21 +272,7 @@ export default function AnalysisClient() {
             ))}
             {instruments.length === 0 && <option value={symbol}>{symbol}</option>}
           </select>
-          <div className="flex rounded border border-nexus-border">
-            {TIMEFRAMES.map((tf) => (
-              <button
-                key={tf}
-                onClick={() => setTimeframe(tf)}
-                className={`px-3 py-1 font-mono text-xs ${
-                  timeframe === tf
-                    ? "bg-nexus-border/60 text-nexus-text"
-                    : "text-nexus-muted hover:text-nexus-text"
-                }`}
-              >
-                {tf}
-              </button>
-            ))}
-          </div>
+          <TimeframeBar value={timeframe} onChange={pickTimeframe} />
         </div>
       </div>
 
@@ -348,10 +406,60 @@ export default function AnalysisClient() {
 
           {/* Chart */}
           <div>
-            <div className="mb-1 text-[10px] uppercase tracking-widest text-nexus-muted">
-              {data.symbol} {data.timeframe} candles
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] uppercase tracking-widest text-nexus-muted">
+                {data.symbol} {data.timeframe} candles
+                {markers.length > 0 && (
+                  <span className="ml-2 normal-case text-nexus-muted/70">
+                    · {markers.length} AI signals — click a marker for the reasoning
+                  </span>
+                )}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {([20, 50, 200] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => toggleEma(p)}
+                    className={`rounded border px-2 py-1 font-mono text-[10px] transition ${
+                      chartEmas.includes(p)
+                        ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-300"
+                        : "border-nexus-border text-nexus-muted hover:text-nexus-text"
+                    }`}
+                  >
+                    EMA {p}
+                  </button>
+                ))}
+                {(
+                  [
+                    ["BB", showBB, () => setShowBB((v) => !v)],
+                    ["S/R", showSR, () => setShowSR((v) => !v)],
+                  ] as const
+                ).map(([label, on, toggle]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={toggle}
+                    className={`rounded border px-2 py-1 font-mono text-[10px] transition ${
+                      on
+                        ? "border-fuchsia-400/50 bg-fuchsia-500/15 text-fuchsia-300"
+                        : "border-nexus-border text-nexus-muted hover:text-nexus-text"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <CandleChart candles={candles} />
+            <ProCandleChart
+              candles={candles}
+              loading={loading && candles.length === 0}
+              emas={chartEmas}
+              bollinger={showBB}
+              srZones={showSR}
+              markers={markers}
+              onMarkerClick={(id) => setSelectedId(id)}
+            />
           </div>
 
           {/* Prediction history */}
@@ -432,6 +540,13 @@ export default function AnalysisClient() {
           {/* Assistant moved to the global floating widget (TerminalShell) */}
         </>
       )}
+
+      <WhyPanel
+        row={selectedRow}
+        snap={selectedSnap}
+        digits={digits}
+        onClose={() => setSelectedId(null)}
+      />
     </div>
   );
 }
