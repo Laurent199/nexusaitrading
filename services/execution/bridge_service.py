@@ -42,6 +42,7 @@ def normalize_platform(platform: str) -> str:
         "ctrader": "ctrader",
         "interactivebrokers": "ibkr",
         "oanda": "oanda",
+        "ftmo": "mt5",
     }
     return aliases.get(normalized, normalized)
 
@@ -52,6 +53,8 @@ class BridgeService:
 
     def for_platform(self, platform: str) -> BrokerInterface:
         normalized = normalize_platform(platform)
+        if normalized == "ftmo":
+            normalized = "mt5"
         if normalized == "mt5":
             return MT5Adapter()
         if normalized == "oanda":

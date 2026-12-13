@@ -150,8 +150,8 @@ async def verify_account(
         await db.commit()
         raise HTTPException(
             409,
-            f"MT5 terminal is logged into account {login}, not {ref}. "
-            "Log into the correct account in MT5, or reconnect to adopt this one.",
+            f"{account.platform.upper()} terminal is logged into account {login}, not {ref}. "
+            f"Log into the correct {account.platform.upper()} account, or reconnect to adopt this one.",
         )
     account.connection_status = "connected"
     await db.commit()

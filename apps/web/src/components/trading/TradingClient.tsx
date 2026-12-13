@@ -14,14 +14,14 @@ interface TradingAccount {
   created_at: string;
 }
 
-type BrokerPlatform = "mt4" | "mt5" | "ctrader" | "ibkr" | "oanda";
+type BrokerPlatform = "mt4" | "mt5" | "ctrader" | "ibkr" | "ftmo";
 
 const PLATFORM_HINT: Record<BrokerPlatform, string> = {
   mt5: "Recommended — orders run through a bridge. Leave Bridge URL empty and use the MT5 Agent below for one-click setup, or enter your own bridge address.",
   mt4: "MT4 uses an Expert Advisor pull model: attach NexusExecutor.mq4 to a chart, allow WebRequest for the NEXUS API, and enter the account bridge token.",
   ctrader: "cTrader uses the Open API bridge: run integrations/ctrader/bridge.py with your Spotware app credentials and access token, then enter this bridge URL and token.",
   ibkr: "IBKR uses TWS/IB Gateway: enable API access, run integrations/ibkr/bridge.py, then enter the Gateway address and bridge URL/token.",
-  oanda: "Connects directly with your OANDA API token — no bridge or agent needed. Generate a token in your OANDA account under Manage API Access.",
+  ftmo: "FTMO proprietary accounts connect through MetaTrader. Enter the FTMO account login, master password, and broker server.",
 };
 
 interface ExecSettings {
@@ -237,16 +237,17 @@ export default function TradingClient() {
       credentials.client_id = clientId;
       credentials.client_secret = clientSecret;
       credentials.access_token = accessToken;
-    } else if (platform === "oanda") {
-      credentials.account_id = login;
-      credentials.access_token = accessToken;
+    } else if (platform === "ftmo") {
+      credentials.account_number = login;
+      credentials.password = password;
+      credentials.server = server;
     } else {
       credentials.account_id = login;
       credentials.username = clientId;
       credentials.password = password;
       credentials.server = server;
     }
-    if (platform !== "oanda") {
+    if (platform !== "ftmo") {
       if (bridgeUrl.trim()) credentials.bridge_url = bridgeUrl.trim();
       if (bridgeToken.trim()) credentials.bridge_token = bridgeToken.trim();
     }
@@ -610,7 +611,7 @@ export default function TradingClient() {
               <option value="mt4">MetaTrader 4</option>
               <option value="ctrader">cTrader</option>
               <option value="ibkr">Interactive Brokers</option>
-              <option value="oanda">OANDA</option>
+              <option value="ftmo">FTMO</option>
             </select>
           </div>
           <div>
@@ -619,19 +620,28 @@ export default function TradingClient() {
           </div>
           <div>
             <label htmlFor="broker-account-id" className={labelCls}>
-              {platform === "mt4" || platform === "mt5" ? "Account number" : "Account ID"}
+              {platform === "mt4" || platform === "mt5" || platform === "ftmo"
+                ? "Login / account number"
+                : "Account ID"}
             </label>
-            <input id="broker-account-id" value={login} onChange={(e) => setLogin(e.target.value)} required placeholder="Account identifier" className={inputCls} />
+            <input
+              id="broker-account-id"
+              value={login}
+              onChange={(e) => setLogin(e.target.value)}
+              required
+              placeholder={platform === "ftmo" ? "FTMO account login" : "Account identifier"}
+              className={inputCls}
+            />
           </div>
-          {(platform === "mt4" || platform === "mt5" || platform === "ibkr") && (
+          {(platform === "mt4" || platform === "mt5" || platform === "ftmo" || platform === "ibkr") && (
             <div>
-              <label htmlFor="broker-server" className={labelCls}>{platform === "ibkr" ? "Gateway / Server" : "Broker server"}</label>
+              <label htmlFor="broker-server" className={labelCls}>{platform === "ibkr" ? "Gateway / Server" : platform === "ftmo" ? "FTMO MetaTrader server" : "Broker server"}</label>
               <input id="broker-server" value={server} onChange={(e) => setServer(e.target.value)} required={platform !== "ibkr"} placeholder={platform === "ibkr" ? "127.0.0.1:7497" : "Broker server name"} className={inputCls} />
             </div>
           )}
-          {(platform === "mt4" || platform === "mt5" || platform === "ibkr") && (
+          {(platform === "mt4" || platform === "mt5" || platform === "ftmo" || platform === "ibkr") && (
             <div>
-              <label htmlFor="broker-password" className={labelCls}>{platform === "ibkr" ? "Password" : "Trading password"}</label>
+              <label htmlFor="broker-password" className={labelCls}>{platform === "ibkr" ? "Password" : platform === "ftmo" ? "FTMO master password" : "Trading password"}</label>
               <input id="broker-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required className={inputCls} />
             </div>
           )}
@@ -647,13 +657,22 @@ export default function TradingClient() {
               </div>
             </>
           )}
-          {(platform === "ctrader" || platform === "oanda") && (
+          {platform === "ctrader" && (
             <div>
-              <label htmlFor="broker-access-token" className={labelCls}>{platform === "oanda" ? "API token" : "Access token"}</label>
-              <input id="broker-access-token" type="password" autoComplete="new-password" value={accessToken} onChange={(e) => setAccessToken(e.target.value)} required className={inputCls} />
+              <label htmlFor="broker-access-token" className={labelCls}>Access token</label>
+              <input
+                id="broker-access-token"
+                type="password"
+                autoComplete="new-password"
+                value={accessToken}
+                onChange={(e) => setAccessToken(e.target.value)}
+                required
+                placeholder="Access token"
+                className={inputCls}
+              />
             </div>
           )}
-          {platform !== "oanda" && (
+          {platform !== "ftmo" && (
             <>
               <div>
                 <label htmlFor="broker-bridge-url" className={labelCls}>Bridge URL (optional)</label>
@@ -682,6 +701,11 @@ export default function TradingClient() {
           {PLATFORM_HINT[platform] ?? PLATFORM_HINT.mt5}{" "}
           Credentials are encrypted and never displayed again.
         </p>
+        {platform === "ftmo" && (
+          <p className="mt-2 text-[11px] text-nexus-muted">
+            FTMO proprietary accounts use your FTMO trading login, master password, and assigned MetaTrader server.
+          </p>
+        )}
       </div>
 
       {/* One-click MT5 Agent setup */}

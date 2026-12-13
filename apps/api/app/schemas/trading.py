@@ -24,9 +24,10 @@ class AccountConnect(BaseModel):
             "ibkr": "ibkr",
             "interactivebrokers": "ibkr",
             "oanda": "oanda",
+            "ftmo": "ftmo",
         }
         if normalized not in aliases:
-            raise ValueError("Unsupported platform. Choose MT4, MT5, cTrader, IBKR or OANDA.")
+            raise ValueError("Unsupported platform. Choose MT4, MT5, FTMO, cTrader, IBKR or OANDA.")
         return aliases[normalized]
 
     @field_validator("credentials")
