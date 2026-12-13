@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -73,6 +73,25 @@ async def connect_account(
     return account
 
 
+@router.get("/agent-config")
+async def agent_config(request: Request, user: User = Depends(get_current_user)):
+    """Prefilled agent.json for the NEXUS MT5 Agent one-click setup.
+    The agent still prompts for passwords locally — they are never sent here."""
+    base = str(request.base_url).rstrip("/")
+    return {
+        "nexus_api": f"{base}/api/v1",
+        "nexus_email": user.email,
+        "nexus_password": "",
+        "mt5_login": "",
+        "mt5_password": "",
+        "mt5_server": "",
+        "mt5_path": r"C:\Program Files\MetaTrader 5\terminal64.exe",
+        "local_port": 18765,
+        "environment": "demo",
+        "bridge_token": "",
+    }
+
+
 @router.get("", response_model=list[AccountOut])
 async def list_accounts(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     result = await db.scalars(select(TradingAccount).where(TradingAccount.user_id == user.id))
@@ -82,6 +101,7 @@ async def list_accounts(user: User = Depends(get_current_user), db: AsyncSession
 @router.post("/{account_id}/verify")
 async def verify_account(
     account_id: uuid.UUID,
+    adopt: bool = False,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -89,7 +109,12 @@ async def verify_account(
     account = await _get_owned_account(db, user, account_id)
     try:
         credentials = decrypt_credentials(account.broker_credentials_encrypted)
-        if account.account_reference:
+        if adopt:
+            # Skip the login/server match so the adapter returns whatever
+            # account the terminal is actually logged into.
+            credentials.pop("account_number", None)
+            credentials.pop("server", None)
+        if account.account_reference and not adopt:
             credentials.setdefault("account_number", account.account_reference)
         credentials.setdefault(
             "environment", "live" if account.environment == "live" else "practice"
@@ -107,11 +132,26 @@ async def verify_account(
     login = str(info.get("login") or info.get("account_id") or "")
     ref = (account.account_reference or "").strip()
     if ref and login != ref:
+        if adopt:
+            # User confirmed: the terminal's actual login becomes the reference.
+            account.account_reference = login
+            account.connection_status = "connected"
+            await db.commit()
+            return {
+                "status": "connected",
+                "platform": account.platform,
+                "login": login,
+                "server": info.get("server"),
+                "balance": info.get("balance"),
+                "equity": info.get("equity"),
+                "adopted": True,
+            }
         account.connection_status = "mismatch"
         await db.commit()
         raise HTTPException(
             409,
-            f"Bridge is connected to account {login}, not {ref}.",
+            f"MT5 terminal is logged into account {login}, not {ref}. "
+            "Log into the correct account in MT5, or reconnect to adopt this one.",
         )
     account.connection_status = "connected"
     await db.commit()

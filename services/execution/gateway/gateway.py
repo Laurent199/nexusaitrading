@@ -39,11 +39,18 @@ async def dispatch_market_order(
     tp: float | None = None,
     platform: str = "mt5",
     account_id: str = "",
+    order_id: str | None = None,
 ) -> DispatchResult:
     """Dispatch one market order. Raises nothing — always returns DispatchResult."""
     try:
         adapter = bridge_service.for_platform(platform)
-        out = await adapter.place_order(account_id, symbol, side, volume, sl, tp)
+        if platform == "mt4":
+            out = await adapter.place_order(
+                account_id, symbol, side, volume, sl, tp,
+                meta={"order_id": order_id},
+            )
+        else:
+            out = await adapter.place_order(account_id, symbol, side, volume, sl, tp)
     except BrokerNotConfigured as e:
         return DispatchResult(ok=False, error=str(e))
     except httpx.HTTPStatusError as e:

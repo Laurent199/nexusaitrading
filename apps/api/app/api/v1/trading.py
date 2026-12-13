@@ -140,17 +140,22 @@ async def execute_order(
         tp=body.tp,
         platform=account.platform,
         account_id=str(account.id),
+        order_id=str(order.id),
     )
     if result.ok:
-        order.status = "filled"
-        order.broker_order_reference = result.broker_ref
-        db.add(
-            Trade(
-                order_id=order.id,
-                entry_price=result.price,
-                opened_at=datetime.now(timezone.utc),
+        if account.platform == "mt4":
+            order.status = "submitted"
+            order.broker_order_reference = None
+        else:
+            order.status = "filled"
+            order.broker_order_reference = result.broker_ref
+            db.add(
+                Trade(
+                    order_id=order.id,
+                    entry_price=result.price,
+                    opened_at=datetime.now(timezone.utc),
+                )
             )
-        )
     else:
         order.status = "rejected"
         order.error = result.error

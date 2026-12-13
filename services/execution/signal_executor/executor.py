@@ -348,9 +348,16 @@ async def execute_prediction(
         tp=float(pred["take_profit"]) if pred.get("take_profit") else None,
         platform=account["platform"],
         account_id=account_id,
+        order_id=str(order_id),
     )
 
     if result.ok:
+        if account["platform"] == "mt4":
+            await conn.execute(
+                "UPDATE orders SET status='submitted' WHERE id=$1",
+                order_id,
+            )
+            return f"QUEUED {pred['direction']} {volume} {symbol} for MT4 EA"
         await conn.execute(
             "UPDATE orders SET status='filled', broker_order_reference=$2 WHERE id=$1",
             order_id, result.broker_ref,

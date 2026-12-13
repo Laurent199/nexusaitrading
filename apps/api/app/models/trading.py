@@ -19,6 +19,8 @@ class TradingAccount(TimestampMixin, Base):
     broker_credentials_encrypted: Mapped[str | None] = mapped_column(Text)
     environment: Mapped[str] = mapped_column(String(20), default="demo")
     connection_status: Mapped[str] = mapped_column(String(20), default="disconnected")
+    last_ea_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ea_info: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class ExecutionSetting(Base):
@@ -54,6 +56,8 @@ class Order(Base):
     volume: Mapped[float] = mapped_column(Numeric(12, 4))
     order_type: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(20), default="pending")
+    stop_loss: Mapped[float | None] = mapped_column(Numeric(20, 10))
+    take_profit: Mapped[float | None] = mapped_column(Numeric(20, 10))
     broker_order_reference: Mapped[str | None] = mapped_column(String(100))
     idempotency_key: Mapped[str | None] = mapped_column(String(100))
     error: Mapped[str | None] = mapped_column(Text)
@@ -77,6 +81,25 @@ class Trade(Base):
     commission: Mapped[float | None] = mapped_column(Numeric(18, 4))
     opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EaCommand(Base):
+    """Queued command for an on-terminal Expert Advisor (MT4 pull-model)."""
+
+    __tablename__ = "ea_commands"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("trading_accounts.id", ondelete="CASCADE")
+    )
+    kind: Mapped[str] = mapped_column(String(10))
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict)
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    result: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RiskEvent(TimestampMixin, Base):

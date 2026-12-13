@@ -42,6 +42,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+import getpass
 import httpx
 
 AGENT_DIR = Path(__file__).resolve().parent
@@ -69,14 +70,41 @@ TUNNEL_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
 
 # ------------------------------------------------------------------ config
+def _prompt(label: str, secret: bool = False) -> str:
+    try:
+        if secret:
+            return getpass.getpass(f"{label}: ").strip()
+        return input(f"{label}: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        sys.exit(1)
+
+
 def load_config() -> dict:
     cfg = dict(DEFAULT_CONFIG)
     if CONFIG_PATH.exists():
         cfg.update(json.loads(CONFIG_PATH.read_text()))
+
+    # Interactive setup — only ask for what's missing, so re-runs are silent.
+    prompts = [
+        ("nexus_email", "NEXUS account email", False),
+        ("nexus_password", "NEXUS account password", True),
+        ("mt5_login", "MT5 account number (login)", False),
+        ("mt5_server", "MT5 broker server (e.g. MetaQuotes-Demo)", False),
+        ("mt5_password", "MT5 trade/master password (blank if terminal already logged in)", True),
+    ]
+    asked = False
+    for key, label, secret in prompts:
+        if not cfg.get(key):
+            if not asked:
+                print("\n=== NEXUS MT5 Agent setup ===")
+                asked = True
+            cfg[key] = _prompt(label, secret)
+
     missing = [k for k in ("nexus_email", "nexus_password", "mt5_login", "mt5_server") if not cfg.get(k)]
     if missing:
-        log.error("agent.json is missing required fields: %s", ", ".join(missing))
-        log.error("Copy agent.json.example to agent.json and fill it in.")
+        log.error("Still missing required fields: %s", ", ".join(missing))
+        log.error("Fill them in agent.json or re-run and answer the prompts.")
         sys.exit(1)
     if not cfg.get("bridge_token"):
         cfg["bridge_token"] = secrets.token_hex(24)

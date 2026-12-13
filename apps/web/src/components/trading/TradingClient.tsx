@@ -16,6 +16,14 @@ interface TradingAccount {
 
 type BrokerPlatform = "mt4" | "mt5" | "ctrader" | "ibkr" | "oanda";
 
+const PLATFORM_HINT: Record<BrokerPlatform, string> = {
+  mt5: "Recommended — orders run through a bridge. Leave Bridge URL empty and use the MT5 Agent below for one-click setup, or enter your own bridge address.",
+  mt4: "MT4 uses an Expert Advisor pull model: attach NexusExecutor.mq4 to a chart, allow WebRequest for the NEXUS API, and enter the account bridge token.",
+  ctrader: "cTrader uses the Open API bridge: run integrations/ctrader/bridge.py with your Spotware app credentials and access token, then enter this bridge URL and token.",
+  ibkr: "IBKR uses TWS/IB Gateway: enable API access, run integrations/ibkr/bridge.py, then enter the Gateway address and bridge URL/token.",
+  oanda: "Connects directly with your OANDA API token — no bridge or agent needed. Generate a token in your OANDA account under Manage API Access.",
+};
+
 interface ExecSettings {
   account_id: string;
   enabled: boolean;
@@ -272,18 +280,47 @@ export default function TradingClient() {
     }
   };
 
-  const verify = async (id: string) => {
+  const verify = async (id: string, adopt = false) => {
     setError(null);
     try {
-      const r = await api<{ balance: number; equity: number }>(
-        `/accounts/${id}/verify`,
+      const r = await api<{ balance: number; equity: number; adopted?: boolean }>(
+        `/accounts/${id}/verify${adopt ? "?adopt=true" : ""}`,
         { method: "POST" },
       );
-      flash(`Connected — equity ${r.equity?.toFixed(2)} ${env.toUpperCase()}`);
+      flash(
+        r.adopted
+          ? "Connected — account reference updated to the terminal's login."
+          : `Connected — equity ${r.equity?.toFixed(2)} ${env.toUpperCase()}`,
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Verify failed");
+      const msg = err instanceof Error ? err.message : "Verify failed";
+      // Terminal is on a different login — offer to adopt it in one click.
+      if (!adopt && msg.includes("logged into account")) {
+        if (window.confirm(`${msg}\n\nConnect this account instead?`)) {
+          await verify(id, true);
+          return;
+        }
+      }
+      setError(msg);
     }
     load();
+  };
+
+  const downloadAgentConfig = async () => {
+    setError(null);
+    try {
+      const cfg = await api<Record<string, unknown>>("/accounts/agent-config");
+      const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "agent.json";
+      a.click();
+      URL.revokeObjectURL(url);
+      flash("agent.json downloaded — place it next to agent.py and run start_agent.bat");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Download failed");
+    }
   };
 
   const disconnect = async (id: string) => {
@@ -642,14 +679,77 @@ export default function TradingClient() {
           </div>
         </form>
         <p className="mt-2 text-[11px] text-nexus-muted">
-          MT5/MT4, cTrader and IBKR orders run through a bridge — leave Bridge URL
-          empty to use the platform&apos;s shared bridge, or enter your own bridge
-          address to trade on your own account. The NEXUS MT5 Agent
-          (integrations/mt5/agent) sets this up automatically. OANDA connects
-          directly with your API token. Credentials are encrypted and never
-          displayed again.
+          {PLATFORM_HINT[platform] ?? PLATFORM_HINT.mt5}{" "}
+          Credentials are encrypted and never displayed again.
         </p>
       </div>
+
+      {/* One-click MT5 Agent setup */}
+      {platform === "mt5" && (
+      <div className="rounded border border-bull/30 bg-bull/5 p-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-[10px] uppercase tracking-widest text-bull">
+            Easiest connect — NEXUS MT5 Agent
+          </div>
+          <button
+            onClick={() => void downloadAgentConfig()}
+            className="rounded bg-bull px-3 py-1 text-[11px] font-semibold text-[#04120b] hover:brightness-110"
+          >
+            ⬇ Download agent.json
+          </button>
+        </div>
+        <ol className="list-decimal space-y-1 pl-4 text-[11px] text-nexus-muted">
+          <li>On the PC running MetaTrader 5, download the agent folder from{" "}
+            <a className="text-nexus-text underline" href="https://github.com/Laurent199/nexusaitrading/tree/main/integrations/mt5/agent" target="_blank" rel="noreferrer">
+              GitHub
+            </a>{" "}
+            (agent.py + start_agent.bat + python_bridge).</li>
+          <li>Move the downloaded <code className="font-mono">agent.json</code> into that folder — it already contains your login email.</li>
+          <li>Double-click <code className="font-mono">start_agent.bat</code> and answer the prompts (passwords stay on your PC).</li>
+          <li>The agent registers your account, opens a secure tunnel and verifies automatically — then auto-trade works from anywhere, including your phone.</li>
+        </ol>
+      </div>
+      )}
+
+      {platform === "mt4" && (
+      <div className="rounded border border-bull/30 bg-bull/5 p-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-[10px] uppercase tracking-widest text-bull">
+            MT4 pull-model setup
+          </div>
+        </div>
+        <ol className="list-decimal space-y-1 pl-4 text-[11px] text-nexus-muted">
+          <li>Copy <code className="font-mono">NexusExecutor.mq4</code> into the MT4 <code className="font-mono">MQL4/Experts</code> folder and attach it to a chart.</li>
+          <li>In Tools &gt; Options &gt; Expert Advisors, allow WebRequest and add this API origin: <code className="font-mono">https://api.nexustradingsignals.com</code>.</li>
+          <li>Set the EA gateway URL and the Bridge token from the account above. Keep Dry Run enabled until demo execution is confirmed.</li>
+          <li>Set symbol prefix/suffix inputs if the broker uses names such as <code className="font-mono">EURUSD.a</code> instead of <code className="font-mono">EURUSD</code>.</li>
+        </ol>
+      </div>
+      )}
+
+      {platform === "ctrader" && (
+      <div className="rounded border border-bull/30 bg-bull/5 p-4">
+        <div className="mb-2 text-[10px] uppercase tracking-widest text-bull">cTrader bridge setup</div>
+        <ol className="list-decimal space-y-1 pl-4 text-[11px] text-nexus-muted">
+          <li>Create a Spotware Open API app and copy its client ID and secret.</li>
+          <li>Authorize an account, generate an access token, and identify the cTrader account ID.</li>
+          <li>Run <code className="font-mono">integrations/ctrader/bridge.py</code>, set the bridge token, and enter the bridge URL above.</li>
+          <li>For non-obvious symbols, provide a <code className="font-mono">symbol_ids</code> map such as <code className="font-mono">{"{\"EURUSD\": 1}"}</code>.</li>
+        </ol>
+      </div>
+      )}
+
+      {platform === "ibkr" && (
+      <div className="rounded border border-bull/30 bg-bull/5 p-4">
+        <div className="mb-2 text-[10px] uppercase tracking-widest text-bull">IBKR bridge setup</div>
+        <ol className="list-decimal space-y-1 pl-4 text-[11px] text-nexus-muted">
+          <li>Start TWS or IB Gateway and enable socket API connections for the configured host/client ID.</li>
+          <li>Run <code className="font-mono">integrations/ibkr/bridge.py</code> beside TWS/Gateway and set the same bridge token.</li>
+          <li>Enter the bridge URL above. Use IBKR port <code className="font-mono">7497</code> for TWS paper, <code className="font-mono">7496</code> for live, or <code className="font-mono">4002/4001</code> for Gateway paper/live.</li>
+          <li>Use a demo/paper account before enabling live execution.</li>
+        </ol>
+      </div>
+      )}
 
       {/* Accounts + automation controls */}
       <div className="rounded border border-nexus-border bg-nexus-panel p-4">

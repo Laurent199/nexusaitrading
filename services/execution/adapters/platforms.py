@@ -51,11 +51,15 @@ class MT5Adapter(BrokerInterface):
         expected = creds.get("account_number")
         actual = account.get("login")
         if expected and actual and str(expected) != str(actual):
-            raise RuntimeError("MT5 terminal is connected to a different account")
+            raise RuntimeError(
+                f"MT5 terminal is logged into account {actual}, not {expected}"
+            )
         expected_server = creds.get("server")
         actual_server = account.get("server")
         if expected_server and actual_server and expected_server.casefold() != str(actual_server).casefold():
-            raise RuntimeError("MT5 terminal is connected to a different broker server")
+            raise RuntimeError(
+                f"MT5 terminal is on broker server {actual_server}, not {expected_server}"
+            )
         return account
 
     async def disconnect(self, account_id: str) -> None:
@@ -127,9 +131,190 @@ class MT5Adapter(BrokerInterface):
         )
 
 
-class MT4Adapter(HttpBridgeAdapter):
-    def __init__(self, base_url: str, token: str = ""):
-        super().__init__("mt4", base_url, token)
+class Mt4EaAdapter(BrokerInterface):
+    """MT4 has no Python API — orders are queued in the `ea_commands` table
+    and executed by NexusExecutor.mq4 running inside the user's MT4 terminal.
+    The EA polls /integrations/ea/pending and reports back to /integrations/ea/result.
+    """
+
+    platform = "mt4"
+    _EA_FRESH_SECONDS = 120
+
+    def __init__(self, base_url: str = "", token: str = ""):
+        # bridge_service passes server-level bridge config; MT4 ignores it —
+        # commands go through the database to the on-terminal EA.
+        pass
+
+    @staticmethod
+    def _dsn() -> str:
+        import os
+
+        url = os.environ.get("DATABASE_URL")
+        if not url:
+            from app.config import get_settings
+
+            url = get_settings().database_url
+        return url.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+    @staticmethod
+    async def _account_row(account_id: str):
+        import asyncpg
+
+        conn = await asyncpg.connect(Mt4EaAdapter._dsn())
+        try:
+            return await conn.fetchrow(
+                "SELECT id, last_ea_seen_at, ea_info FROM trading_accounts "
+                "WHERE id = $1::uuid AND platform = 'mt4'",
+                str(account_id),
+            )
+        finally:
+            await conn.close()
+
+    @staticmethod
+    def _fresh(row) -> bool:
+        if row is None or row["last_ea_seen_at"] is None:
+            return False
+        from datetime import datetime, timezone
+
+        seen = row["last_ea_seen_at"]
+        if seen.tzinfo is None:
+            seen = seen.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - seen).total_seconds() < Mt4EaAdapter._EA_FRESH_SECONDS
+
+    async def connect(
+        self, account_id: str, credentials: Mapping[str, str] | None = None
+    ) -> dict[str, Any]:
+        row = await self._account_row(account_id)
+        if not self._fresh(row):
+            raise RuntimeError(
+                "MT4 Expert Advisor is offline — attach NexusExecutor.mq4 to a chart "
+                "in your MT4 terminal and make sure WebRequest is allowed for the API URL"
+            )
+        info = row["ea_info"] or {}
+        if isinstance(info, str):
+            import json
+
+            info = json.loads(info)
+        return {
+            "login": info.get("login"),
+            "server": info.get("server"),
+            "balance": info.get("balance"),
+            "equity": info.get("equity"),
+            "currency": info.get("currency"),
+            "name": info.get("name"),
+        }
+
+    async def disconnect(self, account_id: str) -> None:
+        return None
+
+    async def get_account_info(self, account_id: str) -> dict[str, Any] | None:
+        row = await self._account_row(account_id)
+        if not self._fresh(row):
+            return None
+        info = row["ea_info"] or {}
+        import json
+
+        if isinstance(info, str):
+            info = json.loads(info)
+        out = dict(info)
+        out["login"] = info.get("login")
+        return out or None
+
+    async def get_positions(self, account_id: str) -> list[dict[str, Any]]:
+        # Positions live inside the MT4 terminal; the EA does not push them.
+        # Returning [] keeps executor dedupe/risk gates from blocking queued orders.
+        return []
+
+    async def place_order(
+        self,
+        account_id: str,
+        symbol: str,
+        side: str,
+        volume: float,
+        sl: float | None = None,
+        tp: float | None = None,
+        meta: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        import asyncpg
+
+        conn = await asyncpg.connect(self._dsn())
+        try:
+            cmd_id = await conn.fetchval(
+                """
+                INSERT INTO ea_commands (account_id, kind, payload, status)
+                VALUES ($1::uuid, 'open', $2::jsonb, 'pending')
+                RETURNING id
+                """,
+                str(account_id),
+                __import__("json").dumps(
+                    {
+                        "symbol": symbol,
+                        "side": side.upper(),
+                        "volume": volume,
+                        "sl": sl,
+                        "tp": tp,
+                        "order_id": (meta or {}).get("order_id"),
+                    }
+                ),
+            )
+        finally:
+            await conn.close()
+        return {"ok": True, "queued": True, "command_id": str(cmd_id)}
+
+    async def close_position(self, account_id: str, position_id: str) -> dict[str, Any]:
+        import asyncpg
+
+        conn = await asyncpg.connect(self._dsn())
+        try:
+            cmd_id = await conn.fetchval(
+                """
+                INSERT INTO ea_commands (account_id, kind, payload, status)
+                VALUES ($1::uuid, 'close', $2::jsonb, 'pending')
+                RETURNING id
+                """,
+                str(account_id),
+                __import__("json").dumps({"ticket": position_id}),
+            )
+        finally:
+            await conn.close()
+        return {"ok": True, "queued": True, "command_id": str(cmd_id)}
+
+    async def get_historical_data(
+        self, account_id: str, symbol: str, timeframe: str, limit: int
+    ) -> list[dict[str, Any]]:
+        return []
+
+    async def get_quote(self, account_id: str, symbol: str) -> dict[str, Any] | None:
+        return None
+
+    async def get_spec(self, symbol: str) -> dict[str, Any] | None:
+        # MT4 symbol specs live in the terminal; the EA does not push them yet.
+        # Default USD-quoted FX spec keeps position sizing functional.
+        sym = symbol.upper().replace("/", "")
+        if "XAU" in sym:
+            return {
+                "trade_tick_size": 0.01,
+                "trade_tick_value": 1.0,
+                "volume_min": 0.01,
+                "volume_max": 100.0,
+                "volume_step": 0.01,
+            }
+        return {
+            "trade_tick_size": 0.00001,
+            "trade_tick_value": 1.0,
+            "volume_min": 0.01,
+            "volume_max": 100.0,
+            "volume_step": 0.01,
+        }
+
+    async def get_position_deals(
+        self, account_id: str, position_id: str
+    ) -> list[dict[str, Any]]:
+        return []
+
+
+# Backwards-compatible alias used by bridge_service._PLATFORM_ADAPTERS
+MT4Adapter = Mt4EaAdapter
 
 
 class CTraderAdapter(HttpBridgeAdapter):
