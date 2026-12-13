@@ -171,13 +171,20 @@ async def cycle(client: httpx.AsyncClient, conn: asyncpg.Connection, ids: dict) 
                 print(f"[warn] {symbol} {tf}: {e}", flush=True)
                 candles = None
             # Pace every attempt (success or failure) — TD free tier is 8 req/min
-            # and quotes/websocket also consume credits.
-            await asyncio.sleep(10)
+            # and quotes/websocket also consume credits. The MT5 bridge is
+            # local, so it needs no pacing.
+            if PROVIDER == "twelve_data":
+                await asyncio.sleep(10)
             if candles is None:
                 continue
             ok, issues = validate_batch(candles, tf)
-            if not ok:
-                print(f"[warn] {symbol} {tf} failed validation: {issues}")
+            # A stale feed (weekend close, holiday, broker downtime) still
+            # returns real historical candles — upserting them is safe
+            # (idempotent, keyed by open_time). Only hard failures block.
+            hard = [i for i in issues if not i.startswith("stale:")]
+            if issues:
+                print(f"[warn] {symbol} {tf} validation: {issues}")
+            if hard:
                 continue
             rows = [
                 (inst_id, ids["source_id"], tf.upper(), c["open_time"],
