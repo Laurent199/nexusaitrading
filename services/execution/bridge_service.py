@@ -54,6 +54,10 @@ class BridgeService:
         normalized = normalize_platform(platform)
         if normalized == "mt5":
             return MT5Adapter()
+        if normalized == "oanda":
+            # OANDA talks REST directly with per-account API tokens — no
+            # server-side bridge URL required.
+            return OandaAdapter()
         adapter_type = _PLATFORM_ADAPTERS.get(normalized)
         config = self.settings.broker_bridge_map.get(normalized)
         if adapter_type is None:

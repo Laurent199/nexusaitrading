@@ -28,6 +28,9 @@ async def _account_adapter(account: TradingAccount):
     credentials = decrypt_credentials(account.broker_credentials_encrypted)
     if account.account_reference:
         credentials.setdefault("account_number", account.account_reference)
+    credentials.setdefault(
+        "environment", "live" if account.environment == "live" else "practice"
+    )
     await adapter.connect(str(account.id), credentials)
     return adapter
 

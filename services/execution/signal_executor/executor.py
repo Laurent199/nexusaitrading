@@ -85,7 +85,8 @@ async def enabled_accounts(conn: asyncpg.Connection) -> list[dict]:
         for r in await conn.fetch(
             """
             SELECT ta.id AS account_id, ta.user_id, ta.platform,
-                   ta.broker_credentials_encrypted, es.max_risk_percent,
+                   ta.environment, ta.broker_credentials_encrypted,
+                   es.max_risk_percent,
                    es.max_daily_loss_percent, es.max_open_positions
             FROM execution_settings es
             JOIN trading_accounts ta ON ta.id = es.account_id
@@ -376,6 +377,10 @@ async def scan_once(conn: asyncpg.Connection) -> list[str]:
         try:
             adapter = bridge_service.for_platform(account["platform"])
             credentials = decrypt_credentials(account.get("broker_credentials_encrypted"))
+            credentials.setdefault(
+                "environment",
+                "live" if account.get("environment") == "live" else "practice",
+            )
             await adapter.connect(account_id, credentials)
             account["_adapter"] = adapter
             accounts.append(account)

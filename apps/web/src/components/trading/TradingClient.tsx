@@ -620,8 +620,9 @@ export default function TradingClient() {
           </div>
         </form>
         <p className="mt-2 text-[11px] text-nexus-muted">
-          Execution runs through the local MT5 bridge — the terminal on the bridge
-          host must be logged into this account. Passwords are never stored here.
+          MT5/MT4 orders run through the local bridge — the terminal on the bridge
+          host must be logged into the account. OANDA connects directly with your
+          API token. Credentials are encrypted and never displayed again.
         </p>
       </div>
 

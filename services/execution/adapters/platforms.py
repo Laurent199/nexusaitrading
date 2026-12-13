@@ -7,6 +7,7 @@ from typing import Any, Mapping
 from execution.adapters import mt5_bridge
 from execution.adapters.broker import BrokerInterface
 from execution.adapters.http_bridge import HttpBridgeAdapter
+from execution.adapters.oanda import OandaAdapter as _OandaRestAdapter
 
 
 class MT5Adapter(BrokerInterface):
@@ -84,6 +85,5 @@ class InteractiveBrokersAdapter(HttpBridgeAdapter):
         super().__init__("ibkr", base_url, token)
 
 
-class OandaAdapter(HttpBridgeAdapter):
-    def __init__(self, base_url: str, token: str = ""):
-        super().__init__("oanda", base_url, token)
+class OandaAdapter(_OandaRestAdapter):
+    """OANDA v20 — talks REST directly with the user's own API token."""

@@ -71,6 +71,9 @@ async def verify_account(
         credentials = decrypt_credentials(account.broker_credentials_encrypted)
         if account.account_reference:
             credentials.setdefault("account_number", account.account_reference)
+        credentials.setdefault(
+            "environment", "live" if account.environment == "live" else "practice"
+        )
         adapter = execution_client.bridge_service.for_platform(account.platform)
         info = await adapter.connect(str(account.id), credentials)
     except Exception as exc:

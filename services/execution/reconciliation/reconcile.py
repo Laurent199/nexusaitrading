@@ -32,6 +32,7 @@ if _env.exists():
             _k, _v = _line.split("=", 1)
             os.environ.setdefault(_k.strip(), _v.strip())
 
+from app.security.broker_credentials import decrypt_credentials  # noqa: E402
 from execution.bridge_service import bridge_service  # noqa: E402
 
 INTERVAL = int(os.environ.get("RECONCILE_INTERVAL", "60"))
@@ -45,7 +46,7 @@ async def pending_trades(conn: asyncpg.Connection) -> list[dict]:
     rows = await conn.fetch(
         """
          SELECT o.id AS order_id, o.broker_order_reference, o.account_id,
-             ta.platform, t.id AS trade_id
+             ta.platform, ta.environment, ta.broker_credentials_encrypted, t.id AS trade_id
         FROM orders o
         JOIN trades t ON t.order_id = o.id
          JOIN trading_accounts ta ON ta.id = o.account_id
@@ -62,6 +63,13 @@ async def reconcile_once(conn: asyncpg.Connection) -> list[str]:
     for row in await pending_trades(conn):
         try:
             adapter = bridge_service.for_platform(row["platform"])
+            credentials = decrypt_credentials(row.get("broker_credentials_encrypted"))
+            if credentials:
+                credentials.setdefault(
+                    "environment",
+                    "live" if row.get("environment") == "live" else "practice",
+                )
+                await adapter.connect(str(row["account_id"]), credentials)
             deals = await adapter.get_position_deals(
                 str(row["account_id"]), str(row["broker_order_reference"])
             )
