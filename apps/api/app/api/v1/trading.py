@@ -44,6 +44,16 @@ async def execute_order(
     account = await _get_owned_account(db, user, body.account_id)
     if body.platform and execution_client.normalize_platform(body.platform) != account.platform:
         raise HTTPException(422, "platform must match the selected trading account")
+    if account.environment == "live":
+        from app.services import billing_service
+
+        sub = await billing_service.get_subscription(db, user.id)
+        if not (sub["live_execution"] or (sub["usage_credits"] or 0) > 0):
+            raise HTTPException(
+                402,
+                "Live trading requires an active Pro/Elite/Institutional plan "
+                "or usage credits — upgrade at /pricing",
+            )
     try:
         broker = await _account_adapter(account)
     except Exception as exc:

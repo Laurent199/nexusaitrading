@@ -26,8 +26,14 @@ class User(TimestampMixin, Base):
 
 
 # Import submodules last so Base/User exist when they resolve `app.models`.
-from app.models import ai, market, trading  # noqa: E402, F401
+from app.models import ai, billing, market, trading  # noqa: E402, F401
 from app.models.ai import AiModel, Prediction, PredictionResult  # noqa: E402, F401
+from app.models.billing import (  # noqa: E402, F401
+    Payment,
+    PaymentAddress,
+    SubscriptionPlan,
+    UserSubscription,
+)
 from app.models.market import (  # noqa: E402, F401
     DataSource,
     Instrument,

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { api, getToken, hasToken, subscribeToToken } from "@/lib/api";
+import PaymentsTab from "./PaymentsTab";
 
 /* ---------------------------------- types --------------------------------- */
 
@@ -83,7 +84,35 @@ interface AuditRow {
   created_at: string;
 }
 
-type Tab = "overview" | "users" | "models" | "market" | "trading" | "audit";
+interface PaymentAddressRow {
+  id: string;
+  currency: string;
+  network: string;
+  address: string;
+  label: string | null;
+  enabled: boolean;
+  sort_order: number;
+}
+
+interface PaymentRow {
+  id: string;
+  user_id: string;
+  user_email: string | null;
+  plan_slug: string;
+  billing_cycle: string;
+  amount_usd: number;
+  currency: string | null;
+  network: string | null;
+  method: string;
+  pay_address: string | null;
+  tx_hash: string | null;
+  status: string;
+  order_id: string;
+  created_at: string | null;
+  paid_at: string | null;
+}
+
+type Tab = "overview" | "users" | "models" | "market" | "trading" | "payments" | "audit";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -91,12 +120,13 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "models", label: "AI Models" },
   { id: "market", label: "Market Data" },
   { id: "trading", label: "Trading" },
+  { id: "payments", label: "Payments" },
   { id: "audit", label: "Audit Log" },
 ];
 
 /* --------------------------------- helpers -------------------------------- */
 
-function Badge({ tone, children }: { tone: "bull" | "bear" | "warn" | "muted"; children: React.ReactNode }) {
+export function Badge({ tone, children }: { tone: "bull" | "bear" | "warn" | "muted"; children: React.ReactNode }) {
   const cls = {
     bull: "border-bull/50 text-bull",
     bear: "border-bear/50 text-bear",
@@ -110,20 +140,20 @@ function Badge({ tone, children }: { tone: "bull" | "bear" | "warn" | "muted"; c
   );
 }
 
-function statusTone(status: string): "bull" | "bear" | "warn" | "muted" {
+export function statusTone(status: string): "bull" | "bear" | "warn" | "muted" {
   if (["active", "enabled", "connected", "filled"].includes(status)) return "bull";
   if (["suspended", "retired", "rejected", "disconnected"].includes(status)) return "bear";
   if (["testing", "pending", "mismatch"].includes(status)) return "warn";
   return "muted";
 }
 
-function fmtTime(iso: string | null | undefined): string {
+export function fmtTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "—" : d.toISOString().slice(0, 19).replace("T", " ") + "Z";
 }
 
-function Card({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
+export function Card({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
     <div className="rounded border border-nexus-border bg-nexus-panel">
       <div className="flex items-center justify-between border-b border-nexus-border px-3 py-2">
@@ -135,7 +165,7 @@ function Card({ title, children, action }: { title: string; children: React.Reac
   );
 }
 
-function Th({ children, right }: { children?: React.ReactNode; right?: boolean }) {
+export function Th({ children, right }: { children?: React.ReactNode; right?: boolean }) {
   return (
     <th className={`px-3 py-2 text-[10px] font-semibold uppercase tracking-widest text-nexus-muted ${right ? "text-right" : "text-left"}`}>
       {children}
@@ -143,7 +173,7 @@ function Th({ children, right }: { children?: React.ReactNode; right?: boolean }
   );
 }
 
-function Td({
+export function Td({
   children,
   right,
   mono,
@@ -161,7 +191,7 @@ function Td({
   );
 }
 
-function ActionBtn({
+export function ActionBtn({
   children,
   onClick,
   type = "button",
@@ -192,7 +222,7 @@ function ActionBtn({
   );
 }
 
-function useAdminData<T>(path: string | null) {
+export function useAdminData<T>(path: string | null) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(Boolean(path));
@@ -281,12 +311,13 @@ export default function AdminClient() {
       {tab === "models" && <ModelsTab flash={flash} run={run} busy={busy} />}
       {tab === "market" && <MarketTab flash={flash} run={run} busy={busy} />}
       {tab === "trading" && <TradingTab flash={flash} run={run} busy={busy} />}
+      {tab === "payments" && <PaymentsTab flash={flash} run={run} busy={busy} />}
       {tab === "audit" && <AuditTab />}
     </div>
   );
 }
 
-type TabProps = {
+export type TabProps = {
   flash: (msg: string) => void;
   run: (fn: () => Promise<unknown>, okMsg: string) => Promise<void>;
   busy: boolean;

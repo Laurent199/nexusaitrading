@@ -37,6 +37,25 @@ async def connect_account(
         encrypted_credentials = encrypt_credentials(body.credentials)
     except RuntimeError as exc:
         raise HTTPException(503, str(exc)) from exc
+    # Plan limit: cap live-environment accounts per subscription tier.
+    if body.environment == "live":
+        from app.models.billing import SubscriptionPlan
+        from app.services import billing_service
+
+        sub = await billing_service.get_subscription(db, user.id)
+        plan = await db.get(SubscriptionPlan, sub["plan_slug"] or "starter")
+        live_count = await db.scalar(
+            select(func.count()).select_from(TradingAccount).where(
+                TradingAccount.user_id == user.id,
+                TradingAccount.environment == "live",
+            )
+        )
+        limit = plan.live_accounts if plan else 1
+        if limit >= 0 and (live_count or 0) >= limit:
+            raise HTTPException(
+                402,
+                f"Your {sub['plan_slug']} plan allows {limit} live account(s) — upgrade at /pricing",
+            )
     account = TradingAccount(
         user_id=user.id,
         platform=body.platform,

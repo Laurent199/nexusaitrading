@@ -90,8 +90,17 @@ async def enabled_accounts(conn: asyncpg.Connection) -> list[dict]:
                    es.max_daily_loss_percent, es.max_open_positions
             FROM execution_settings es
             JOIN trading_accounts ta ON ta.id = es.account_id
+            LEFT JOIN user_subscriptions us ON us.user_id = ta.user_id
+            LEFT JOIN subscription_plans sp ON sp.slug = us.plan_slug
             WHERE es.enabled = TRUE
               AND es.require_confirmation = FALSE
+              AND (
+                  ta.environment <> 'live'
+                  OR (us.status = 'active' AND (
+                      (sp.live_execution AND (us.expires_at IS NULL OR us.expires_at > NOW()))
+                      OR COALESCE(us.usage_credits, 0) > 0
+                  ))
+              )
             """
         )
     ]
@@ -352,6 +361,20 @@ async def execute_prediction(
             VALUES ($1,$2,$3,$4,$5,NOW())
             """,
             uuid.uuid4(), order_id, result.price, pred["stop_loss"], pred.get("take_profit"),
+        )
+        # Pay-per-usage: consume a credit when the user has no active paid plan.
+        await conn.execute(
+            """
+            UPDATE user_subscriptions us
+            SET usage_credits = GREATEST(0, us.usage_credits - 1), updated_at = NOW()
+            FROM subscription_plans sp
+            WHERE sp.slug = us.plan_slug
+              AND us.user_id = $1
+              AND us.usage_credits > 0
+              AND NOT (sp.live_execution AND us.status = 'active'
+                       AND (us.expires_at IS NULL OR us.expires_at > NOW()))
+            """,
+            account["user_id"],
         )
         return f"FILLED {pred['direction']} {volume} {symbol} @ {result.price} ticket={result.broker_ref}"
 

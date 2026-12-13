@@ -35,6 +35,22 @@ class Settings(BaseSettings):
     trading_enabled: bool = False
     execution_mode: str = "manual"  # manual | confirmation | automatic
 
+    # Billing / crypto payments
+    payment_provider: str = "nowpayments"
+    nowpayments_api_key: str = ""
+    nowpayments_ipn_secret: str = ""
+    coinbase_commerce_api_key: str = ""
+    coinbase_commerce_webhook_secret: str = ""
+    app_base_url: str = "http://localhost:8000"
+    payment_success_url: str = "http://localhost:3000/pricing?paid=1"
+    payment_cancel_url: str = "http://localhost:3000/pricing"
+    topup_unit_price_usd: float = 1.0
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_pass: str = ""
+    smtp_from: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         origins = [o.strip() for o in self.cors_origins.split(",") if o.strip()]

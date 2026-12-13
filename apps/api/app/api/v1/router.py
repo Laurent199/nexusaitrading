@@ -6,6 +6,7 @@ from app.api.v1 import (
     analysis,
     assistant,
     auth,
+    billing,
     markets,
     signals,
     trading,
@@ -22,3 +23,4 @@ api_router.include_router(assistant.router, prefix="/assistant", tags=["assistan
 api_router.include_router(trading.router, prefix="/trading", tags=["trading"])
 api_router.include_router(accounts.router, prefix="/accounts", tags=["accounts"])
 api_router.include_router(admin.router, prefix="/admin", tags=["admin"])
+api_router.include_router(billing.router, prefix="/billing", tags=["billing"])

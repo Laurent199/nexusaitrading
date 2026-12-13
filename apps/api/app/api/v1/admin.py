@@ -2,7 +2,8 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import delete, func, select
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -361,6 +362,221 @@ async def global_kill_switch(user: User = Depends(get_current_user), db: AsyncSe
     await _audit(db, user, "admin.trading.kill_switch", {"accounts_disabled": count})
     await db.commit()
     return {"detail": "Automation disabled on all accounts", "accounts_disabled": count}
+
+
+# --------------------------------------------------------- payment addresses
+
+
+class PaymentAddressIn(BaseModel):
+    currency: str = Field(min_length=2, max_length=10)
+    network: str = Field(min_length=2, max_length=20)
+    address: str = Field(min_length=8, max_length=160)
+    label: str | None = Field(default=None, max_length=80)
+    enabled: bool = True
+    sort_order: int = 0
+
+
+class PaymentAddressPatch(BaseModel):
+    currency: str | None = Field(default=None, min_length=2, max_length=10)
+    network: str | None = Field(default=None, min_length=2, max_length=20)
+    address: str | None = Field(default=None, min_length=8, max_length=160)
+    label: str | None = Field(default=None, max_length=80)
+    enabled: bool | None = None
+    sort_order: int | None = None
+
+
+def _addr_out(a) -> dict:
+    return {
+        "id": str(a.id),
+        "currency": a.currency,
+        "network": a.network,
+        "address": a.address,
+        "label": a.label,
+        "enabled": a.enabled,
+        "sort_order": a.sort_order,
+        "created_at": a.created_at.isoformat() if a.created_at else None,
+    }
+
+
+@router.get("/payment-addresses")
+async def list_payment_addresses(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    _require_admin(user)
+    from app.models.billing import PaymentAddress
+
+    rows = await db.scalars(select(PaymentAddress).order_by(PaymentAddress.sort_order, PaymentAddress.created_at))
+    return [_addr_out(a) for a in rows]
+
+
+@router.post("/payment-addresses", status_code=201)
+async def create_payment_address(
+    body: PaymentAddressIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_admin(user)
+    from app.models.billing import PaymentAddress
+
+    addr = PaymentAddress(
+        currency=body.currency.strip().lower(),
+        network=body.network.strip().lower(),
+        address=body.address.strip(),
+        label=body.label,
+        enabled=body.enabled,
+        sort_order=body.sort_order,
+    )
+    db.add(addr)
+    await _audit(db, user, "admin.payment_address.create",
+                 {"currency": addr.currency, "network": addr.network})
+    await db.commit()
+    await db.refresh(addr)
+    return _addr_out(addr)
+
+
+@router.patch("/payment-addresses/{address_id}")
+async def update_payment_address(
+    address_id: uuid.UUID,
+    body: PaymentAddressPatch,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_admin(user)
+    from app.models.billing import PaymentAddress
+
+    addr = await db.get(PaymentAddress, address_id)
+    if addr is None:
+        raise HTTPException(404, "Payment address not found")
+    for field, value in body.model_dump(exclude_unset=True).items():
+        if isinstance(value, str):
+            value = value.strip().lower() if field in ("currency", "network") else value.strip()
+        setattr(addr, field, value)
+    await _audit(db, user, "admin.payment_address.update", {"id": str(addr.id)})
+    await db.commit()
+    await db.refresh(addr)
+    return _addr_out(addr)
+
+
+@router.delete("/payment-addresses/{address_id}", status_code=204)
+async def delete_payment_address(
+    address_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_admin(user)
+    from app.models.billing import PaymentAddress
+
+    addr = await db.get(PaymentAddress, address_id)
+    if addr is None:
+        raise HTTPException(404, "Payment address not found")
+    await _audit(db, user, "admin.payment_address.delete",
+                 {"currency": addr.currency, "network": addr.network})
+    await db.delete(addr)
+    await db.commit()
+
+
+# --------------------------------------------------------------- payments
+
+
+class PaymentConfirmIn(BaseModel):
+    tx_hash: str | None = Field(default=None, max_length=120)
+
+
+@router.get("/payments")
+async def list_payments(
+    status_filter: str | None = Query(default=None, alias="status"),
+    limit: int = Query(100, ge=1, le=500),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_admin(user)
+    from app.models.billing import Payment
+
+    q = (
+        select(Payment, User.email)
+        .join(User, User.id == Payment.user_id)
+        .order_by(Payment.created_at.desc())
+        .limit(limit)
+    )
+    if status_filter:
+        q = q.where(Payment.status == status_filter)
+    rows = (await db.execute(q)).all()
+    return [
+        {
+            "id": str(p.id),
+            "user_id": str(p.user_id),
+            "user_email": email,
+            "plan_slug": p.plan_slug,
+            "billing_cycle": p.billing_cycle,
+            "amount_usd": float(p.amount_usd),
+            "currency": p.pay_currency,
+            "network": p.network,
+            "method": p.method,
+            "pay_address": p.pay_address,
+            "tx_hash": p.tx_hash,
+            "status": p.status,
+            "order_id": p.order_id,
+            "created_at": p.created_at.isoformat() if p.created_at else None,
+            "paid_at": p.paid_at.isoformat() if p.paid_at else None,
+        }
+        for p, email in rows
+    ]
+
+
+@router.post("/payments/{payment_id}/confirm")
+async def confirm_payment(
+    payment_id: uuid.UUID,
+    body: PaymentConfirmIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Manually confirm a direct-transfer payment after verifying on-chain."""
+    _require_admin(user)
+    from app.models.billing import Payment
+    from app.services import billing_service
+
+    payment = await db.get(Payment, payment_id)
+    if payment is None:
+        raise HTTPException(404, "Payment not found")
+    if payment.status == "finished":
+        return {"status": "already_activated"}
+    if payment.method != "manual":
+        raise HTTPException(400, "Only manual payments can be confirmed here")
+    await billing_service.activate_payment(db, payment, body.tx_hash)
+    await _audit(db, user, "admin.payment.confirm",
+                 {"payment": str(payment.id), "order": payment.order_id,
+                  "tx_hash": body.tx_hash})
+
+    from app.websocket.manager import manager
+
+    await manager.publish(
+        "notifications",
+        {
+            "type": "subscription_activated",
+            "user_id": str(payment.user_id),
+            "plan": payment.plan_slug,
+        },
+    )
+    await billing_service.send_activation_email(db, payment.user_id, payment.plan_slug)
+    return {"status": "activated"}
+
+
+@router.post("/payments/{payment_id}/reject")
+async def reject_payment(
+    payment_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_admin(user)
+    from app.models.billing import Payment
+
+    payment = await db.get(Payment, payment_id)
+    if payment is None:
+        raise HTTPException(404, "Payment not found")
+    if payment.status != "pending":
+        raise HTTPException(409, f"Payment is {payment.status}")
+    payment.status = "failed"
+    await _audit(db, user, "admin.payment.reject", {"payment": str(payment.id)})
+    await db.commit()
+    return {"status": "rejected"}
 
 
 # --------------------------------------------------------------- audit log
