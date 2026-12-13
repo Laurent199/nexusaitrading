@@ -247,10 +247,8 @@ export default function TradingClient() {
       credentials.password = password;
       credentials.server = server;
     }
-    if (platform !== "ftmo") {
-      if (bridgeUrl.trim()) credentials.bridge_url = bridgeUrl.trim();
-      if (bridgeToken.trim()) credentials.bridge_token = bridgeToken.trim();
-    }
+    if (bridgeUrl.trim()) credentials.bridge_url = bridgeUrl.trim();
+    if (bridgeToken.trim()) credentials.bridge_token = bridgeToken.trim();
     Object.keys(credentials).forEach((key) => {
       if (!credentials[key]) delete credentials[key];
     });
@@ -490,7 +488,7 @@ export default function TradingClient() {
           </div>
           {!summary.bridge_reachable || !summary.account ? (
             <p className="text-sm text-nexus-muted">
-              MT5 bridge unreachable — account data unavailable.
+              {summary.platform === "FTMO" ? "FTMO terminal bridge unreachable — account data unavailable." : "MT5 bridge unreachable — account data unavailable."}
             </p>
           ) : (
             <>
@@ -672,18 +670,16 @@ export default function TradingClient() {
               />
             </div>
           )}
-          {platform !== "ftmo" && (
-            <>
+          <>
               <div>
-                <label htmlFor="broker-bridge-url" className={labelCls}>Bridge URL (optional)</label>
-                <input id="broker-bridge-url" value={bridgeUrl} onChange={(e) => setBridgeUrl(e.target.value)} placeholder="https://your-bridge.example.com" className={inputCls} />
+                <label htmlFor="broker-bridge-url" className={labelCls}>{platform === "ftmo" ? "FTMO MT5 bridge URL" : "Bridge URL (optional)"}</label>
+                <input id="broker-bridge-url" value={bridgeUrl} onChange={(e) => setBridgeUrl(e.target.value)} placeholder="https://your-ftmo-mt5.example.com" required={platform === "ftmo"} className={inputCls} />
               </div>
               <div>
-                <label htmlFor="broker-bridge-token" className={labelCls}>Bridge token (optional)</label>
-                <input id="broker-bridge-token" type="password" autoComplete="new-password" value={bridgeToken} onChange={(e) => setBridgeToken(e.target.value)} className={inputCls} />
+                <label htmlFor="broker-bridge-token" className={labelCls}>{platform === "ftmo" ? "FTMO bridge token" : "Bridge token (optional)"}</label>
+                <input id="broker-bridge-token" type="password" autoComplete="new-password" value={bridgeToken} onChange={(e) => setBridgeToken(e.target.value)} required={platform === "ftmo"} className={inputCls} />
               </div>
-            </>
-          )}
+          </>
           <div>
             <label htmlFor="broker-environment" className={labelCls}>Environment</label>
             <select id="broker-environment" value={env} onChange={(e) => setEnv(e.target.value)} className={inputCls}>

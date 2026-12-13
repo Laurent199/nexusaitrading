@@ -281,6 +281,12 @@ def _send_market(symbol: str, side: str, volume: float, sl=None, tp=None, positi
     }
 
 
+class ConnectRequest(BaseModel):
+    account_number: str | None = None
+    password: str | None = None
+    server: str | None = None
+
+
 class OrderRequest(BaseModel):
     symbol: str
     side: str  # BUY | SELL
@@ -288,6 +294,27 @@ class OrderRequest(BaseModel):
     sl: float | None = None
     tp: float | None = None
     order_type: str = "MARKET"
+
+
+@app.post("/connect", dependencies=[Depends(_auth)])
+async def connect_terminal(req: ConnectRequest):
+    """Log a terminal into the supplied MT5/FTMO account."""
+    if not req.account_number or not req.password:
+        raise HTTPException(400, "account_number and password are required")
+    login = int(req.account_number)
+
+    if mt5.login(login, password=req.password, server=req.server or ""):
+        account = mt5.account_info()
+        return {"ok": True, "account": account._asdict() if account else None}
+
+    mt5.shutdown()
+    kwargs = {"login": login, "password": req.password, "server": req.server or ""}
+    if os.path.exists(MT5_PATH):
+        kwargs["path"] = MT5_PATH
+    if not mt5.initialize(**kwargs):
+        raise HTTPException(503, f"MT5 login failed: {mt5.last_error()}")
+    account = mt5.account_info()
+    return {"ok": True, "account": account._asdict() if account else None}
 
 
 @app.post("/order", dependencies=[Depends(_auth)])

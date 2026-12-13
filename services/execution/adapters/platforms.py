@@ -39,6 +39,14 @@ class MT5Adapter(BrokerInterface):
         else:
             self._sessions.pop(str(account_id), None)
         endpoint = self._endpoint(account_id)
+        if creds.get("account_number") and creds.get("password"):
+            await mt5_bridge.connect_account(
+                creds["account_number"],
+                creds["password"],
+                creds.get("server") or "",
+                base_url=endpoint["base_url"],
+                token=endpoint["token"],
+            )
         account = await mt5_bridge.get_account(
             base_url=endpoint["base_url"], token=endpoint["token"]
         )

@@ -24,6 +24,30 @@ def _target(base_url: str | None, token: str | None) -> tuple[str, dict[str, str
     return url, ({"Authorization": f"Bearer {tok}"} if tok else {})
 
 
+async def connect_account(
+    account_number: str,
+    password: str,
+    server: str,
+    client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    token: str | None = None,
+) -> dict:
+    """Ask the on-terminal MT5/FTMO bridge to log into the supplied account."""
+    url, headers = _target(base_url, token)
+    payload = {
+        "account_number": account_number,
+        "password": password,
+        "server": server,
+    }
+    if client is not None:
+        resp = await client.post(f"{url}/connect", json=payload, headers=headers)
+    else:
+        async with httpx.AsyncClient(timeout=20) as c:
+            resp = await c.post(f"{url}/connect", json=payload, headers=headers)
+    resp.raise_for_status()
+    return resp.json()
+
+
 async def place_market_order(
     symbol: str,
     side: str,
