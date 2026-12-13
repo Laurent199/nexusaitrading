@@ -30,6 +30,12 @@ interface Subscription {
   live_execution: boolean;
 }
 
+interface Referrals {
+  referral_code: string | null;
+  referral_url: string | null;
+  count: number;
+}
+
 export default function SettingsClient() {
   const [me, setMe] = useState<Me | null>(null);
   const [fullName, setFullName] = useState("");
@@ -41,6 +47,8 @@ export default function SettingsClient() {
   const [accountsError, setAccountsError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"profile" | "risk">("profile");
   const [sub, setSub] = useState<Subscription | null>(null);
+  const [referrals, setReferrals] = useState<Referrals | null>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!getToken()) return;
@@ -62,7 +70,35 @@ export default function SettingsClient() {
     api<Subscription>("/billing/subscription")
       .then(setSub)
       .catch(() => setSub(null));
+
+    api<Referrals>("/users/me/referrals")
+      .then(setReferrals)
+      .catch(() => setReferrals(null));
   }, []);
+
+  const referralLink = referrals?.referral_url
+    ? `${typeof window !== "undefined" ? window.location.origin : ""}${referrals.referral_url}`
+    : "";
+
+  const shareText = `Trade smarter with NEXUS — AI-powered automated trading. Sign up with my link: ${referralLink}`;
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(referralLink);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* clipboard unavailable */ }
+  };
+
+  const nativeShare = async () => {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: "NEXUS AutoTrading", text: shareText, url: referralLink });
+      } catch { /* user cancelled */ }
+    } else {
+      void copyLink();
+    }
+  };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -157,6 +193,59 @@ export default function SettingsClient() {
               >
                 {sub.plan_slug === "starter" ? "Upgrade plan" : "Manage / renew plan"} →
               </Link>
+            </div>
+          )}
+          {referrals?.referral_code && (
+            <div className="rounded border border-nexus-border bg-nexus-panel p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-[10px] uppercase tracking-widest text-nexus-muted">Refer &amp; earn</div>
+                  <div className="mt-1 font-mono text-sm text-nexus-text">{referrals.referral_code}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-lg font-semibold text-nexus-text">{referrals.count}</div>
+                  <div className="text-[10px] uppercase tracking-widest text-nexus-muted">friends joined</div>
+                </div>
+              </div>
+              <div className="mt-3 truncate rounded border border-nexus-border bg-nexus-bg px-2 py-1.5 font-mono text-[11px] text-nexus-muted">
+                {referralLink}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void nativeShare()}
+                  className="btn-primary min-h-10 flex-1 rounded px-3 text-xs"
+                >
+                  {copied ? "Copied!" : "Share link"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void copyLink()}
+                  className="min-h-10 rounded border border-nexus-border px-3 text-xs text-nexus-text hover:bg-nexus-bg"
+                >
+                  Copy
+                </button>
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(shareText)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex min-h-10 items-center rounded border border-nexus-border px-3 text-xs text-nexus-text hover:bg-nexus-bg"
+                >
+                  WhatsApp
+                </a>
+                <a
+                  href={`https://t.me/share/url?url=${encodeURIComponent(referralLink)}&text=${encodeURIComponent("Trade with NEXUS — AI auto-trading")}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex min-h-10 items-center rounded border border-nexus-border px-3 text-xs text-nexus-text hover:bg-nexus-bg"
+                >
+                  Telegram
+                </a>
+              </div>
+              <p className="mt-2 text-[10px] leading-4 text-nexus-muted">
+                Friends who sign up with your link are attributed to you. Their activity is tracked
+                in your referral count.
+              </p>
             </div>
           )}
           {me && (

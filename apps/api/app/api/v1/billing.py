@@ -46,6 +46,15 @@ async def plans(db: AsyncSession = Depends(get_db)):
     }
 
 
+@router.get("/partner/{code}")
+async def partner_lookup(code: str, db: AsyncSession = Depends(get_db)):
+    """Public referral lookup — returns partner display name for ?ref= links."""
+    partner = await billing_service.resolve_partner(db, code)
+    if partner is None:
+        raise HTTPException(404, "Unknown partner code")
+    return {"name": partner.name, "code": partner.code}
+
+
 @router.get("/subscription")
 async def subscription(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     return await billing_service.get_subscription(db, user.id)

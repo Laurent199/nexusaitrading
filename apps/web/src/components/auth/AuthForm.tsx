@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, setToken } from "@/lib/api";
 import { AuthInput, AuthSubmit } from "./AuthInput";
 
@@ -64,6 +64,13 @@ export default function AuthForm({ initialMode }: { initialMode: Mode }) {
   const [shake, setShake] = useState(false);
   const [loading, setLoading] = useState(false);
   const [socialNote, setSocialNote] = useState<string | null>(null);
+  const [refCode, setRefCode] = useState("");
+
+  // Prefill referral code from ?ref=CODE (e.g. partner link → register)
+  useEffect(() => {
+    const ref = new URLSearchParams(window.location.search).get("ref");
+    if (ref) setRefCode(ref.trim().toLowerCase().slice(0, 40));
+  }, []);
 
   const isLogin = mode === "login";
 
@@ -90,7 +97,12 @@ export default function AuthForm({ initialMode }: { initialMode: Mode }) {
       if (!isLogin) {
         await api("/auth/register", {
           method: "POST",
-          body: JSON.stringify({ email, password, full_name: name || null }),
+          body: JSON.stringify({
+            email,
+            password,
+            full_name: name || null,
+            referral_code: refCode.trim() || null,
+          }),
         });
       }
       const res = await api<{ access_token: string }>("/auth/login", {
@@ -144,6 +156,23 @@ export default function AuthForm({ initialMode }: { initialMode: Mode }) {
             onChange={setName}
             icon={<UserIcon />}
             invalid={fieldError === "name"}
+          />
+        )}
+        {!isLogin && (
+          <AuthInput
+            label="Referral code"
+            type="text"
+            autoComplete="off"
+            placeholder="Optional — e.g. brokerx"
+            value={refCode}
+            onChange={setRefCode}
+            icon={
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden="true">
+                <path d="M20 12v8H4v-8" />
+                <path d="m22 7-10-5L2 7l10 5 10-5z" />
+                <path d="M12 22V12" />
+              </svg>
+            }
           />
         )}
         <AuthInput

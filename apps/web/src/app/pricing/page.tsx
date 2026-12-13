@@ -110,12 +110,20 @@ export default function PricingPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [partnerCode, setPartnerCode] = useState<string | null>(null);
+  const [partnerName, setPartnerName] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Partner referral code from ?ref=CODE
+  // Partner referral code from ?ref=CODE — validate and show attribution
   useEffect(() => {
     const ref = new URLSearchParams(window.location.search).get("ref");
-    if (ref) setPartnerCode(ref.trim().toLowerCase().slice(0, 40));
+    if (!ref) return;
+    const code = ref.trim().toLowerCase().slice(0, 40);
+    api<{ name: string; code: string }>(`/billing/partner/${encodeURIComponent(code)}`)
+      .then((p) => {
+        setPartnerCode(p.code);
+        setPartnerName(p.name);
+      })
+      .catch(() => {});
   }, []);
 
   const load = useCallback(async () => {
@@ -255,6 +263,12 @@ export default function PricingPage() {
             </button>
           </div>
         </div>
+
+        {partnerName && (
+          <div className="mx-auto mt-6 max-w-md rounded-lg border border-violet-400/30 bg-violet-400/10 px-4 py-2 text-center text-xs text-violet-300">
+            Referred by <span className="font-semibold">{partnerName}</span>
+          </div>
+        )}
 
         {!configured && (
           <p className="mx-auto mt-6 max-w-md rounded-lg border border-amber-400/30 bg-amber-400/10 px-4 py-2 text-center text-xs text-amber-300">

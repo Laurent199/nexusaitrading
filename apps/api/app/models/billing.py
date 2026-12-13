@@ -113,6 +113,9 @@ class Payment(TimestampMixin, Base):
     partner_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("partners.id", ondelete="SET NULL")
     )
+    referrer_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
     metadata_: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(

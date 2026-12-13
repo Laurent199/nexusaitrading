@@ -152,12 +152,25 @@ async def resolve_partner(db: AsyncSession, code: str | None):
     return partner
 
 
+async def partner_for_user(db: AsyncSession, user: User, code: str | None):
+    """Checkout attribution: explicit ?ref code wins, else the partner the
+    user registered with."""
+    partner = await resolve_partner(db, code)
+    if partner is not None:
+        return partner
+    if user.partner_id:
+        registered = await db.get(Partner, user.partner_id)
+        if registered is not None and registered.status == "active":
+            return registered
+    return None
+
+
 async def create_checkout(
     db: AsyncSession, user: User, plan_slug: str, cycle: str = "month",
     units: int = 0, partner_code: str | None = None,
 ) -> dict:
     """Create a NOWPayments payment; returns pay address/amount + QR svg."""
-    partner = await resolve_partner(db, partner_code)
+    partner = await partner_for_user(db, user, partner_code)
     if plan_slug == "topup":
         units = max(1, min(int(units or 1), TOPUP_MAX_UNITS))
         amount_usd = round(TOPUP_UNIT_PRICE_USD * units, 2)
@@ -189,6 +202,7 @@ async def create_checkout(
         order_id=order_id,
         method=payment_provider(),
         partner_id=partner.id if partner else None,
+        referrer_user_id=user.referred_by,
         metadata_={**metadata, "partner_code": partner.code} if partner else metadata,
     )
     db.add(payment)
@@ -353,7 +367,7 @@ async def create_manual_checkout(
 ) -> dict:
     """Direct-transfer checkout: user sends crypto to an admin-managed address.
     Activation happens when an admin confirms the on-chain payment."""
-    partner = await resolve_partner(db, partner_code)
+    partner = await partner_for_user(db, user, partner_code)
     addr = await db.get(PaymentAddress, address_id)
     if addr is None or not addr.enabled:
         raise ValueError("payment address not available")
@@ -388,6 +402,7 @@ async def create_manual_checkout(
         method="manual",
         network=addr.network,
         partner_id=partner.id if partner else None,
+        referrer_user_id=user.referred_by,
         pay_currency=addr.currency,
         crypto_amount=None,  # user chooses exact amount; USD value is authoritative
         pay_address=addr.address,

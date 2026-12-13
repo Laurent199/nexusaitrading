@@ -1,4 +1,4 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,11 +11,45 @@ class AuthError(Exception):
     pass
 
 
-async def register_user(db: AsyncSession, email: str, password: str, full_name: str | None) -> User:
+def _gen_referral_code(user_id) -> str:
+    return f"nxs-{str(user_id).replace('-', '')[:10]}"
+
+
+async def register_user(
+    db: AsyncSession, email: str, password: str, full_name: str | None,
+    partner_code: str | None = None, referral_code: str | None = None,
+) -> User:
     existing = await db.scalar(select(User).where(User.email == email.lower()))
     if existing:
         raise AuthError("Email already registered")
-    user = User(email=email.lower(), password_hash=hash_password(password), full_name=full_name)
+
+    # Attribution: partner (broker) code wins, then another user's referral code
+    partner_id = None
+    referred_by = None
+    code = (referral_code or partner_code or "").strip().lower()
+    if code:
+        from app.services.billing_service import resolve_partner
+
+        partner = await resolve_partner(db, code)
+        if partner is not None:
+            partner_id = partner.id
+        else:
+            referrer = await db.scalar(
+                select(User).where(User.referral_code == code)
+            )
+            if referrer is not None:
+                referred_by = referrer.id
+
+    user = User(
+        id=uuid4(),
+        email=email.lower(),
+        password_hash=hash_password(password),
+        full_name=full_name,
+        partner_id=partner_id,
+        referred_by=referred_by,
+        referral_code="",
+    )
+    user.referral_code = _gen_referral_code(user.id)
     db.add(user)
     await db.commit()
     await db.refresh(user)
