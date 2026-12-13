@@ -70,6 +70,11 @@ const EMA_COLORS: Record<number, string> = {
   200: "#fbbf24",
 };
 
+// stable defaults — inline `= []` would create a new array each render and
+// retrigger effects that call setState, causing an infinite render loop
+const EMPTY_EMAS: number[] = [];
+const EMPTY_MARKERS: ChartSignalMarker[] = [];
+
 function toUnix(iso: string): number {
   return Math.floor(new Date(iso).getTime() / 1000);
 }
@@ -80,10 +85,10 @@ export default function ProCandleChart({
   loading,
   livePrice,
   levelLine,
-  emas = [],
+  emas = EMPTY_EMAS,
   bollinger: showBB = false,
   srZones = false,
-  markers = [],
+  markers = EMPTY_MARKERS,
   onMarkerClick,
   emptyText = "No candle data for this market/timeframe yet",
 }: Props) {

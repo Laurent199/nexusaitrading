@@ -9,6 +9,8 @@ import SignalBoard from "@/components/signals/SignalBoard";
 import MarketBrowser from "@/components/markets/MarketBrowser";
 import type { Candle, Instrument, Quote } from "@/types";
 
+const DASH_EMAS = [20, 50];
+
 interface AiSignal {
   direction: string;
   summary: string;
@@ -153,7 +155,7 @@ export default function DashboardClient() {
             candles={candles}
             loading={loading}
             livePrice={livePrice}
-            emas={[20, 50]}
+            emas={DASH_EMAS}
             levelLine={
               aiTarget != null && lastClose != null
                 ? {
