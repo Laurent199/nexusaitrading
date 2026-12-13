@@ -2,6 +2,11 @@
 
 All order/position traffic between NEXUS and the broker flows through
 services/execution/gateway/. The AI engine never calls this directly.
+
+Each function accepts optional ``base_url``/``token`` overrides so a
+per-account bridge session (stored by MT5Adapter.connect) can route to a
+user-supplied bridge instance. When omitted, the server-global
+MT5_BRIDGE_URL / MT5_BRIDGE_TOKEN settings are used.
 """
 
 from __future__ import annotations
@@ -13,9 +18,10 @@ from app.config import get_settings
 settings = get_settings()
 
 
-def _headers() -> dict[str, str]:
-    token = settings.mt5_bridge_token
-    return {"Authorization": f"Bearer {token}"} if token else {}
+def _target(base_url: str | None, token: str | None) -> tuple[str, dict[str, str]]:
+    url = (base_url or settings.mt5_bridge_url).rstrip("/")
+    tok = token if token is not None else settings.mt5_bridge_token
+    return url, ({"Authorization": f"Bearer {tok}"} if tok else {})
 
 
 async def place_market_order(
@@ -25,6 +31,8 @@ async def place_market_order(
     sl: float | None = None,
     tp: float | None = None,
     client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    token: str | None = None,
 ) -> dict:
     """Send a market order via the bridge. Returns the bridge response."""
     payload = {
@@ -37,31 +45,43 @@ async def place_market_order(
         payload["sl"] = sl
     if tp is not None:
         payload["tp"] = tp
+    url, headers = _target(base_url, token)
     if client is not None:
-        resp = await client.post(f"{settings.mt5_bridge_url}/order", json=payload, headers=_headers())
+        resp = await client.post(f"{url}/order", json=payload, headers=headers)
     else:
         async with httpx.AsyncClient(timeout=15) as c:
-            resp = await c.post(f"{settings.mt5_bridge_url}/order", json=payload, headers=_headers())
+            resp = await c.post(f"{url}/order", json=payload, headers=headers)
     resp.raise_for_status()
     return resp.json()
 
 
-async def close_position(ticket: int, client: httpx.AsyncClient | None = None) -> dict:
+async def close_position(
+    ticket: int,
+    client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    token: str | None = None,
+) -> dict:
+    url, headers = _target(base_url, token)
     if client is not None:
-        resp = await client.post(f"{settings.mt5_bridge_url}/close/{ticket}", headers=_headers())
+        resp = await client.post(f"{url}/close/{ticket}", headers=headers)
     else:
         async with httpx.AsyncClient(timeout=15) as c:
-            resp = await c.post(f"{settings.mt5_bridge_url}/close/{ticket}", headers=_headers())
+            resp = await c.post(f"{url}/close/{ticket}", headers=headers)
     resp.raise_for_status()
     return resp.json()
 
 
-async def get_positions(client: httpx.AsyncClient | None = None) -> list[dict]:
+async def get_positions(
+    client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    token: str | None = None,
+) -> list[dict]:
+    url, headers = _target(base_url, token)
     if client is not None:
-        resp = await client.get(f"{settings.mt5_bridge_url}/positions")
+        resp = await client.get(f"{url}/positions", headers=headers)
     else:
         async with httpx.AsyncClient(timeout=15) as c:
-            resp = await c.get(f"{settings.mt5_bridge_url}/positions")
+            resp = await c.get(f"{url}/positions", headers=headers)
     resp.raise_for_status()
     return resp.json().get("positions", [])
 
@@ -71,25 +91,34 @@ async def get_historical_data(
     timeframe: str,
     limit: int = 500,
     client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    token: str | None = None,
 ) -> list[dict]:
     path = f"/candles/{symbol.replace('/', '')}/{timeframe.upper()}"
+    url, headers = _target(base_url, token)
     if client is not None:
-        resp = await client.get(f"{settings.mt5_bridge_url}{path}", params={"n": limit})
+        resp = await client.get(f"{url}{path}", params={"n": limit}, headers=headers)
     else:
         async with httpx.AsyncClient(timeout=15) as c:
-            resp = await c.get(f"{settings.mt5_bridge_url}{path}", params={"n": limit})
+            resp = await c.get(f"{url}{path}", params={"n": limit}, headers=headers)
     resp.raise_for_status()
     return resp.json().get("candles", [])
 
 
-async def get_spec(symbol: str, client: httpx.AsyncClient | None = None) -> dict | None:
+async def get_spec(
+    symbol: str,
+    client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    token: str | None = None,
+) -> dict | None:
     sym = symbol.replace("/", "")
+    url, headers = _target(base_url, token)
     try:
         if client is not None:
-            resp = await client.get(f"{settings.mt5_bridge_url}/spec/{sym}")
+            resp = await client.get(f"{url}/spec/{sym}", headers=headers)
         else:
             async with httpx.AsyncClient(timeout=10) as c:
-                resp = await c.get(f"{settings.mt5_bridge_url}/spec/{sym}")
+                resp = await c.get(f"{url}/spec/{sym}", headers=headers)
         if resp.status_code == 200:
             return resp.json()
     except httpx.HTTPError:
@@ -97,13 +126,19 @@ async def get_spec(symbol: str, client: httpx.AsyncClient | None = None) -> dict
     return None
 
 
-async def get_position_deals(position_id: int, client: httpx.AsyncClient | None = None) -> list[dict]:
+async def get_position_deals(
+    position_id: int,
+    client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    token: str | None = None,
+) -> list[dict]:
+    url, headers = _target(base_url, token)
     try:
         if client is not None:
-            resp = await client.get(f"{settings.mt5_bridge_url}/deals/{position_id}")
+            resp = await client.get(f"{url}/deals/{position_id}", headers=headers)
         else:
             async with httpx.AsyncClient(timeout=15) as c:
-                resp = await c.get(f"{settings.mt5_bridge_url}/deals/{position_id}")
+                resp = await c.get(f"{url}/deals/{position_id}", headers=headers)
         if resp.status_code == 200:
             return resp.json().get("deals", [])
     except httpx.HTTPError:
@@ -111,14 +146,20 @@ async def get_position_deals(position_id: int, client: httpx.AsyncClient | None 
     return []
 
 
-async def get_deals(hours: int = 24 * 30, client: httpx.AsyncClient | None = None) -> list[dict]:
+async def get_deals(
+    hours: int = 24 * 30,
+    client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    token: str | None = None,
+) -> list[dict]:
     """Recent deal history (entries + exits) for stats/reconciliation."""
+    url, headers = _target(base_url, token)
     try:
         if client is not None:
-            resp = await client.get(f"{settings.mt5_bridge_url}/deals", params={"hours": hours})
+            resp = await client.get(f"{url}/deals", params={"hours": hours}, headers=headers)
         else:
             async with httpx.AsyncClient(timeout=15) as c:
-                resp = await c.get(f"{settings.mt5_bridge_url}/deals", params={"hours": hours})
+                resp = await c.get(f"{url}/deals", params={"hours": hours}, headers=headers)
         if resp.status_code == 200:
             return resp.json().get("deals", [])
     except httpx.HTTPError:
@@ -126,21 +167,26 @@ async def get_deals(hours: int = 24 * 30, client: httpx.AsyncClient | None = Non
     return []
 
 
-async def get_account(client: httpx.AsyncClient | None = None) -> dict | None:
+async def get_account(
+    client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    token: str | None = None,
+) -> dict | None:
     """Full account info from /account; falls back to /health's summary."""
+    url, headers = _target(base_url, token)
     try:
         if client is not None:
-            resp = await client.get(f"{settings.mt5_bridge_url}/account")
+            resp = await client.get(f"{url}/account", headers=headers)
             if resp.status_code == 404:
-                resp = await client.get(f"{settings.mt5_bridge_url}/health")
+                resp = await client.get(f"{url}/health", headers=headers)
                 if resp.status_code == 200:
                     return resp.json().get("account")
                 return None
         else:
             async with httpx.AsyncClient(timeout=10) as c:
-                resp = await c.get(f"{settings.mt5_bridge_url}/account")
+                resp = await c.get(f"{url}/account", headers=headers)
                 if resp.status_code == 404:
-                    resp = await c.get(f"{settings.mt5_bridge_url}/health")
+                    resp = await c.get(f"{url}/health", headers=headers)
                     if resp.status_code == 200:
                         return resp.json().get("account")
                     return None
@@ -152,14 +198,20 @@ async def get_account(client: httpx.AsyncClient | None = None) -> dict | None:
     return None
 
 
-async def get_quote(symbol: str, client: httpx.AsyncClient | None = None) -> dict | None:
+async def get_quote(
+    symbol: str,
+    client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    token: str | None = None,
+) -> dict | None:
     sym = symbol.replace("/", "")
+    url, headers = _target(base_url, token)
     try:
         if client is not None:
-            resp = await client.get(f"{settings.mt5_bridge_url}/quote/{sym}")
+            resp = await client.get(f"{url}/quote/{sym}", headers=headers)
         else:
             async with httpx.AsyncClient(timeout=10) as c:
-                resp = await c.get(f"{settings.mt5_bridge_url}/quote/{sym}")
+                resp = await c.get(f"{url}/quote/{sym}", headers=headers)
         if resp.status_code == 200:
             return resp.json()
     except httpx.HTTPError:

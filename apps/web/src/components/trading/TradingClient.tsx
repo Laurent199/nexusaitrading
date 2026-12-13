@@ -160,6 +160,8 @@ export default function TradingClient() {
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [accessToken, setAccessToken] = useState("");
+  const [bridgeUrl, setBridgeUrl] = useState("");
+  const [bridgeToken, setBridgeToken] = useState("");
   const [env, setEnv] = useState("demo");
 
   // manual order form
@@ -236,6 +238,10 @@ export default function TradingClient() {
       credentials.password = password;
       credentials.server = server;
     }
+    if (platform !== "oanda") {
+      if (bridgeUrl.trim()) credentials.bridge_url = bridgeUrl.trim();
+      if (bridgeToken.trim()) credentials.bridge_token = bridgeToken.trim();
+    }
     Object.keys(credentials).forEach((key) => {
       if (!credentials[key]) delete credentials[key];
     });
@@ -257,6 +263,8 @@ export default function TradingClient() {
       setClientId("");
       setClientSecret("");
       setAccessToken("");
+      setBridgeUrl("");
+      setBridgeToken("");
       flash(`${platform.toUpperCase()} account registered — click VERIFY to confirm its bridge session.`);
       load();
     } catch (err) {
@@ -556,6 +564,8 @@ export default function TradingClient() {
                 setClientId("");
                 setClientSecret("");
                 setAccessToken("");
+                setBridgeUrl("");
+                setBridgeToken("");
               }}
               className={inputCls}
             >
@@ -606,6 +616,18 @@ export default function TradingClient() {
               <input id="broker-access-token" type="password" autoComplete="new-password" value={accessToken} onChange={(e) => setAccessToken(e.target.value)} required className={inputCls} />
             </div>
           )}
+          {platform !== "oanda" && (
+            <>
+              <div>
+                <label htmlFor="broker-bridge-url" className={labelCls}>Bridge URL (optional)</label>
+                <input id="broker-bridge-url" value={bridgeUrl} onChange={(e) => setBridgeUrl(e.target.value)} placeholder="https://your-bridge.example.com" className={inputCls} />
+              </div>
+              <div>
+                <label htmlFor="broker-bridge-token" className={labelCls}>Bridge token (optional)</label>
+                <input id="broker-bridge-token" type="password" autoComplete="new-password" value={bridgeToken} onChange={(e) => setBridgeToken(e.target.value)} className={inputCls} />
+              </div>
+            </>
+          )}
           <div>
             <label htmlFor="broker-environment" className={labelCls}>Environment</label>
             <select id="broker-environment" value={env} onChange={(e) => setEnv(e.target.value)} className={inputCls}>
@@ -620,8 +642,9 @@ export default function TradingClient() {
           </div>
         </form>
         <p className="mt-2 text-[11px] text-nexus-muted">
-          MT5/MT4 orders run through the local bridge — the terminal on the bridge
-          host must be logged into the account. OANDA connects directly with your
+          MT5/MT4, cTrader and IBKR orders run through a bridge — leave Bridge URL
+          empty to use the platform&apos;s shared bridge, or enter your own bridge
+          address to trade on your own account. OANDA connects directly with your
           API token. Credentials are encrypted and never displayed again.
         </p>
       </div>

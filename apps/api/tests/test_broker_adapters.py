@@ -55,8 +55,13 @@ def test_bridge_service_selects_mt5_and_configured_external_bridge():
 
 def test_bridge_service_rejects_unconfigured_platforms():
     service = BridgeService(Settings(broker_bridges="{}"))
-    with pytest.raises(BrokerNotConfigured, match="not configured"):
-        service.for_platform("oanda")
+    # OANDA needs no server config — it uses per-account API tokens.
+    assert isinstance(service.for_platform("oanda"), OandaAdapter)
+    # Bridge platforms without server config still return an adapter; the
+    # endpoint can come from per-account bridge_url credentials at connect().
+    ctrader = service.for_platform("ctrader")
+    assert isinstance(ctrader, CTraderAdapter)
+    assert ctrader.base_url == ""
     with pytest.raises(BrokerNotConfigured, match="Unsupported"):
         service.for_platform("unsupported")
 

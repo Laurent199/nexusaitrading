@@ -59,14 +59,14 @@ class BridgeService:
             # server-side bridge URL required.
             return OandaAdapter()
         adapter_type = _PLATFORM_ADAPTERS.get(normalized)
-        config = self.settings.broker_bridge_map.get(normalized)
         if adapter_type is None:
             raise BrokerNotConfigured(f"Unsupported broker platform: {platform}")
-        if not config or not config.get("url"):
-            raise BrokerNotConfigured(
-                f"{normalized.upper()} bridge is not configured on this server"
-            )
-        return adapter_type(config["url"], config.get("token", ""))
+        config = self.settings.broker_bridge_map.get(normalized)
+        # Bridge URL may also come from per-account credentials (bridge_url /
+        # bridge_token supplied at connect time), so a missing server-level
+        # config is not fatal — the adapter raises a clear error only if a
+        # call is made with neither configured.
+        return adapter_type(config.get("url", "") if config else "", config.get("token", "") if config else "")
 
 
 bridge_service = BridgeService()
