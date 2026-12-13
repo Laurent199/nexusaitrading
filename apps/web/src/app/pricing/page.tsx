@@ -109,7 +109,14 @@ export default function PricingPage() {
   const [secondsLeft, setSecondsLeft] = useState(COUNTDOWN_SEC);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [partnerCode, setPartnerCode] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Partner referral code from ?ref=CODE
+  useEffect(() => {
+    const ref = new URLSearchParams(window.location.search).get("ref");
+    if (ref) setPartnerCode(ref.trim().toLowerCase().slice(0, 40));
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -180,6 +187,7 @@ export default function PricingPage() {
           units,
           method,
           address_id: addressId ?? null,
+          partner_code: partnerCode,
         }),
       });
       setCheckout(res);

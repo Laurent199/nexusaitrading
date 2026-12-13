@@ -29,6 +29,7 @@ class User(TimestampMixin, Base):
 from app.models import ai, billing, market, trading  # noqa: E402, F401
 from app.models.ai import AiModel, Prediction, PredictionResult  # noqa: E402, F401
 from app.models.billing import (  # noqa: E402, F401
+    Partner,
     Payment,
     PaymentAddress,
     SubscriptionPlan,

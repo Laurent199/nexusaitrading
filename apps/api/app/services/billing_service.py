@@ -40,7 +40,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import Payment, PaymentAddress, SubscriptionPlan, User, UserSubscription
+from app.models import Partner, Payment, PaymentAddress, SubscriptionPlan, User, UserSubscription
 
 log = logging.getLogger("nexus.billing")
 settings = get_settings()
@@ -140,10 +140,24 @@ async def get_subscription(db: AsyncSession, user_id) -> dict:
     }
 
 
+async def resolve_partner(db: AsyncSession, code: str | None):
+    """Look up an active partner by referral code. Returns None if invalid."""
+    if not code:
+        return None
+    partner = await db.scalar(
+        select(Partner).where(Partner.code == code.strip().lower())
+    )
+    if partner is None or partner.status != "active":
+        return None
+    return partner
+
+
 async def create_checkout(
-    db: AsyncSession, user: User, plan_slug: str, cycle: str = "month", units: int = 0
+    db: AsyncSession, user: User, plan_slug: str, cycle: str = "month",
+    units: int = 0, partner_code: str | None = None,
 ) -> dict:
     """Create a NOWPayments payment; returns pay address/amount + QR svg."""
+    partner = await resolve_partner(db, partner_code)
     if plan_slug == "topup":
         units = max(1, min(int(units or 1), TOPUP_MAX_UNITS))
         amount_usd = round(TOPUP_UNIT_PRICE_USD * units, 2)
@@ -174,7 +188,8 @@ async def create_checkout(
         status="pending",
         order_id=order_id,
         method=payment_provider(),
-        metadata_=metadata,
+        partner_id=partner.id if partner else None,
+        metadata_={**metadata, "partner_code": partner.code} if partner else metadata,
     )
     db.add(payment)
     await db.flush()
@@ -334,9 +349,11 @@ async def create_manual_checkout(
     cycle: str,
     units: int,
     address_id,
+    partner_code: str | None = None,
 ) -> dict:
     """Direct-transfer checkout: user sends crypto to an admin-managed address.
     Activation happens when an admin confirms the on-chain payment."""
+    partner = await resolve_partner(db, partner_code)
     addr = await db.get(PaymentAddress, address_id)
     if addr is None or not addr.enabled:
         raise ValueError("payment address not available")
@@ -370,6 +387,7 @@ async def create_manual_checkout(
         order_id=order_id,
         method="manual",
         network=addr.network,
+        partner_id=partner.id if partner else None,
         pay_currency=addr.currency,
         crypto_amount=None,  # user chooses exact amount; USD value is authoritative
         pay_address=addr.address,

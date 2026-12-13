@@ -488,11 +488,12 @@ async def list_payments(
     db: AsyncSession = Depends(get_db),
 ):
     _require_admin(user)
-    from app.models.billing import Payment
+    from app.models.billing import Partner, Payment
 
     q = (
-        select(Payment, User.email)
+        select(Payment, User.email, Partner.code)
         .join(User, User.id == Payment.user_id)
+        .outerjoin(Partner, Partner.id == Payment.partner_id)
         .order_by(Payment.created_at.desc())
         .limit(limit)
     )
@@ -504,6 +505,7 @@ async def list_payments(
             "id": str(p.id),
             "user_id": str(p.user_id),
             "user_email": email,
+            "partner_code": partner_code,
             "plan_slug": p.plan_slug,
             "billing_cycle": p.billing_cycle,
             "amount_usd": float(p.amount_usd),
@@ -517,7 +519,7 @@ async def list_payments(
             "created_at": p.created_at.isoformat() if p.created_at else None,
             "paid_at": p.paid_at.isoformat() if p.paid_at else None,
         }
-        for p, email in rows
+        for p, email, partner_code in rows
     ]
 
 
@@ -577,6 +579,175 @@ async def reject_payment(
     await _audit(db, user, "admin.payment.reject", {"payment": str(payment.id)})
     await db.commit()
     return {"status": "rejected"}
+
+
+# ---------------------------------------------------------------- partners
+
+
+class PartnerIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    code: str = Field(min_length=2, max_length=40)
+    contact_email: str | None = Field(default=None, max_length=255)
+    commission_pct: float = Field(default=25.0, ge=0, le=100)
+    status: str = Field(default="active", pattern="^(active|paused|disabled)$")
+    notes: str | None = None
+
+
+class PartnerPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    code: str | None = Field(default=None, min_length=2, max_length=40)
+    contact_email: str | None = Field(default=None, max_length=255)
+    commission_pct: float | None = Field(default=None, ge=0, le=100)
+    status: str | None = Field(default=None, pattern="^(active|paused|disabled)$")
+    notes: str | None = None
+
+
+def _partner_out(p) -> dict:
+    return {
+        "id": str(p.id),
+        "name": p.name,
+        "code": p.code,
+        "contact_email": p.contact_email,
+        "commission_pct": float(p.commission_pct),
+        "status": p.status,
+        "notes": p.notes,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+    }
+
+
+@router.get("/partners")
+async def list_partners(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    _require_admin(user)
+    from app.models.billing import Partner
+
+    rows = await db.scalars(select(Partner).order_by(Partner.created_at.desc()))
+    return [_partner_out(p) for p in rows]
+
+
+@router.post("/partners", status_code=201)
+async def create_partner(
+    body: PartnerIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_admin(user)
+    from app.models.billing import Partner
+
+    code = body.code.strip().lower()
+    if await db.scalar(select(Partner).where(Partner.code == code)):
+        raise HTTPException(409, "Partner code already exists")
+    partner = Partner(
+        name=body.name.strip(),
+        code=code,
+        contact_email=body.contact_email,
+        commission_pct=body.commission_pct,
+        status=body.status,
+        notes=body.notes,
+    )
+    db.add(partner)
+    await _audit(db, user, "admin.partner.create", {"code": code, "name": partner.name})
+    await db.commit()
+    await db.refresh(partner)
+    return _partner_out(partner)
+
+
+@router.patch("/partners/{partner_id}")
+async def update_partner(
+    partner_id: uuid.UUID,
+    body: PartnerPatch,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_admin(user)
+    from app.models.billing import Partner
+
+    partner = await db.get(Partner, partner_id)
+    if partner is None:
+        raise HTTPException(404, "Partner not found")
+    data = body.model_dump(exclude_unset=True)
+    if "code" in data and data["code"]:
+        data["code"] = data["code"].strip().lower()
+        clash = await db.scalar(
+            select(Partner).where(Partner.code == data["code"], Partner.id != partner.id)
+        )
+        if clash:
+            raise HTTPException(409, "Partner code already exists")
+    for field, value in data.items():
+        if isinstance(value, str):
+            value = value.strip()
+        setattr(partner, field, value)
+    await _audit(db, user, "admin.partner.update", {"id": str(partner.id)})
+    await db.commit()
+    await db.refresh(partner)
+    return _partner_out(partner)
+
+
+@router.delete("/partners/{partner_id}", status_code=204)
+async def delete_partner(
+    partner_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_admin(user)
+    from app.models.billing import Partner
+
+    partner = await db.get(Partner, partner_id)
+    if partner is None:
+        raise HTTPException(404, "Partner not found")
+    await _audit(db, user, "admin.partner.delete", {"code": partner.code})
+    await db.delete(partner)
+    await db.commit()
+
+
+@router.get("/partners/{partner_id}/report")
+async def partner_report(
+    partner_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Commission report: counts + gross revenue from finished payments only."""
+    _require_admin(user)
+    from app.models.billing import Partner, Payment
+
+    partner = await db.get(Partner, partner_id)
+    if partner is None:
+        raise HTTPException(404, "Partner not found")
+
+    rows = (
+        await db.execute(
+            select(Payment)
+            .where(Payment.partner_id == partner.id)
+            .order_by(Payment.created_at.desc())
+            .limit(500)
+        )
+    ).scalars().all()
+
+    finished = [p for p in rows if p.status == "finished"]
+    gross = sum(float(p.amount_usd) for p in finished)
+    pending = sum(float(p.amount_usd) for p in rows if p.status == "pending")
+    pct = float(partner.commission_pct)
+    return {
+        "partner": _partner_out(partner),
+        "payments_count": len(rows),
+        "finished_count": len(finished),
+        "gross_usd": round(gross, 2),
+        "pending_usd": round(pending, 2),
+        "commission_pct": pct,
+        "commission_owed_usd": round(gross * pct / 100, 2),
+        "referral_url": f"/pricing?ref={partner.code}",
+        "payments": [
+            {
+                "order_id": p.order_id,
+                "plan_slug": p.plan_slug,
+                "amount_usd": float(p.amount_usd),
+                "status": p.status,
+                "method": p.method,
+                "created_at": p.created_at.isoformat() if p.created_at else None,
+                "paid_at": p.paid_at.isoformat() if p.paid_at else None,
+            }
+            for p in rows[:100]
+        ],
+    }
 
 
 # --------------------------------------------------------------- audit log

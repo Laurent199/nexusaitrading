@@ -21,6 +21,7 @@ class CheckoutIn(BaseModel):
     units: int = Field(default=0, ge=0, le=billing_service.TOPUP_MAX_UNITS)
     method: str = Field(default="auto", pattern="^(auto|nowpayments|manual)$")
     address_id: str | None = None
+    partner_code: str | None = Field(default=None, max_length=40)
 
 
 class TopupIn(BaseModel):
@@ -91,7 +92,8 @@ async def checkout(
             raise HTTPException(400, "address_id is required for manual payment")
         try:
             return await billing_service.create_manual_checkout(
-                db, user, body.plan_slug, body.cycle, body.units, body.address_id
+                db, user, body.plan_slug, body.cycle, body.units, body.address_id,
+                partner_code=body.partner_code,
             )
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
@@ -101,7 +103,8 @@ async def checkout(
             raise HTTPException(503, "Crypto gateway is not configured — use a direct address")
     try:
         return await billing_service.create_checkout(
-            db, user, body.plan_slug, body.cycle, body.units
+            db, user, body.plan_slug, body.cycle, body.units,
+            partner_code=body.partner_code,
         )
     except ValueError as e:
         raise HTTPException(400, str(e)) from e

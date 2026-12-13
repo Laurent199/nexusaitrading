@@ -73,6 +73,24 @@ class PaymentAddress(Base):
     )
 
 
+class Partner(Base):
+    __tablename__ = "partners"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(120))
+    code: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    contact_email: Mapped[str | None] = mapped_column(String(255))
+    commission_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("25.00"))
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    notes: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class Payment(TimestampMixin, Base):
     __tablename__ = "payments"
 
@@ -92,6 +110,9 @@ class Payment(TimestampMixin, Base):
     order_id: Mapped[str] = mapped_column(String(64), unique=True)
     method: Mapped[str] = mapped_column(String(20), default="nowpayments")
     network: Mapped[str | None] = mapped_column(String(20))
+    partner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("partners.id", ondelete="SET NULL")
+    )
     metadata_: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
