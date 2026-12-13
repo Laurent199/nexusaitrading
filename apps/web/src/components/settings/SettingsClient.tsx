@@ -20,6 +20,16 @@ interface TradingAccount {
   environment: string;
 }
 
+interface Subscription {
+  plan: { slug: string; name: string; price_usd: number } | null;
+  status: string;
+  plan_slug: string;
+  billing_cycle: string;
+  expires_at: string | null;
+  usage_credits: number;
+  live_execution: boolean;
+}
+
 export default function SettingsClient() {
   const [me, setMe] = useState<Me | null>(null);
   const [fullName, setFullName] = useState("");
@@ -30,6 +40,7 @@ export default function SettingsClient() {
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [accountsError, setAccountsError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"profile" | "risk">("profile");
+  const [sub, setSub] = useState<Subscription | null>(null);
 
   useEffect(() => {
     if (!getToken()) return;
@@ -47,6 +58,10 @@ export default function SettingsClient() {
       })
       .catch((e) => setAccountsError(e instanceof Error ? e.message : "Could not load accounts"))
       .finally(() => setAccountsLoading(false));
+
+    api<Subscription>("/billing/subscription")
+      .then(setSub)
+      .catch(() => setSub(null));
   }, []);
 
   const save = async (e: React.FormEvent) => {
@@ -95,6 +110,55 @@ export default function SettingsClient() {
         <div className="max-w-md space-y-4">
           {!me && !error && <p className="text-sm text-nexus-muted">Loading…</p>}
           {error && <p role="alert" className="text-sm text-bear">{error}</p>}
+          {sub && (
+            <div className="rounded border border-nexus-border bg-nexus-panel p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-[10px] uppercase tracking-widest text-nexus-muted">Current plan</div>
+                  <div className="mt-1 text-lg font-semibold text-nexus-text">
+                    {sub.plan?.name ?? "Starter"}
+                  </div>
+                </div>
+                <span
+                  className={`rounded px-2 py-1 text-[10px] font-semibold uppercase tracking-widest ${
+                    sub.status === "active"
+                      ? "bg-bull/10 text-bull"
+                      : "bg-nexus-border/40 text-nexus-muted"
+                  }`}
+                >
+                  {sub.status}
+                </span>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-nexus-muted">
+                <div>
+                  <span className="uppercase tracking-widest text-[9px]">Billing</span>
+                  <div className="text-nexus-text">{sub.billing_cycle === "none" ? "—" : sub.billing_cycle}</div>
+                </div>
+                <div>
+                  <span className="uppercase tracking-widest text-[9px]">Expires</span>
+                  <div className="text-nexus-text">
+                    {sub.expires_at ? new Date(sub.expires_at).toLocaleDateString() : "—"}
+                  </div>
+                </div>
+                <div>
+                  <span className="uppercase tracking-widest text-[9px]">Usage credits</span>
+                  <div className="text-nexus-text">{sub.usage_credits}</div>
+                </div>
+                <div>
+                  <span className="uppercase tracking-widest text-[9px]">Live execution</span>
+                  <div className={sub.live_execution ? "text-bull" : "text-nexus-text"}>
+                    {sub.live_execution ? "Enabled" : "Disabled"}
+                  </div>
+                </div>
+              </div>
+              <Link
+                href="/pricing"
+                className="mt-3 inline-block text-xs text-nexus-text underline hover:text-nexus-muted"
+              >
+                {sub.plan_slug === "starter" ? "Upgrade plan" : "Manage / renew plan"} →
+              </Link>
+            </div>
+          )}
           {me && (
             <form onSubmit={save} className="space-y-4 rounded border border-nexus-border bg-nexus-panel p-4">
               <div>
