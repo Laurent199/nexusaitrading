@@ -48,6 +48,7 @@ AGENT_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = AGENT_DIR / "agent.json"
 BRIDGE_DIR = AGENT_DIR.parent / "python_bridge"
 CLOUDFLARED_PATH = AGENT_DIR / "cloudflared.exe"
+QUICK_TUNNEL_CONFIG = AGENT_DIR / "quick-tunnel.yml"
 
 log = logging.getLogger("nexus-agent")
 
@@ -242,8 +243,19 @@ class Tunnel:
     def start(self) -> None:
         self.stop()
         exe = ensure_cloudflared()
+        # A dedicated empty config is required: if the user also runs a named
+        # tunnel, cloudflared picks up ~/.cloudflared/config.yml and its
+        # ingress rules hijack quick tunnels (every hostname -> 404).
+        if not QUICK_TUNNEL_CONFIG.exists():
+            # ASCII-only: cloudflared's YAML parser rejects non-UTF8 bytes.
+            QUICK_TUNNEL_CONFIG.write_text("# empty config - isolates quick tunnels\n", encoding="utf-8")
         self.proc = subprocess.Popen(
-            [exe, "tunnel", "--url", f"http://127.0.0.1:{self.local_port}", "--no-autoupdate"],
+            [
+                exe, "tunnel",
+                "--config", str(QUICK_TUNNEL_CONFIG),
+                "--url", f"http://127.0.0.1:{self.local_port}",
+                "--no-autoupdate",
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
@@ -285,6 +297,27 @@ class Tunnel:
         self.url = None
 
 
+def wait_tunnel_ready(url: str, local_port: int, timeout: float = 90.0) -> None:
+    """Poll the public tunnel URL until it actually serves the bridge.
+
+    cloudflared prints the trycloudflare URL before edge routing is fully
+    established, and quick tunnels can briefly return Cloudflare error
+    pages — registering/verifying during that window fails spuriously.
+    """
+    deadline = time.time() + timeout
+    last_err = ""
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{url}/health", timeout=10) as r:
+                if r.status == 200:
+                    return
+                last_err = f"HTTP {r.status}"
+        except Exception as exc:
+            last_err = str(exc)[:120]
+        time.sleep(2)
+    raise RuntimeError(f"Tunnel {url} did not become reachable ({last_err})")
+
+
 # ------------------------------------------------------------------- main
 def main() -> None:
     logging.basicConfig(
@@ -316,8 +349,12 @@ def main() -> None:
 
     def register_and_verify() -> None:
         nonlocal registered_url
-        tunnel.start()
+        if not tunnel.alive() or not tunnel.url:
+            tunnel.start()
         assert tunnel.url
+        # The URL is live locally before edge routing propagates — wait for
+        # the public URL to actually serve the bridge before registering.
+        wait_tunnel_ready(tunnel.url, int(cfg["local_port"]))
         nexus.register_bridge(account_id, tunnel.url, cfg["bridge_token"])
         info = nexus.verify(account_id)
         registered_url = tunnel.url
@@ -333,15 +370,23 @@ def main() -> None:
         log.error("Will keep retrying in the background.")
 
     log.info("Agent running — keep this window open. Ctrl+C to stop.")
-    while True:
-        time.sleep(10)
-        try:
-            if not tunnel.alive() or not tunnel.url or tunnel.url != registered_url:
-                log.warning("Tunnel lost or URL changed — re-registering...")
-                register_and_verify()
-        except Exception as exc:
-            log.error("Re-registration failed: %s — retrying in 30s", exc)
-            time.sleep(30)
+    try:
+        while True:
+            time.sleep(10)
+            try:
+                # Only restart the tunnel when the process actually died —
+                # re-registration reuses the live tunnel and its URL.
+                if not tunnel.alive():
+                    log.warning("Tunnel process died — re-registering...")
+                    register_and_verify()
+                elif tunnel.url != registered_url:
+                    log.warning("Bridge endpoint changed — re-registering...")
+                    register_and_verify()
+            except Exception as exc:
+                log.error("Re-registration failed: %s — retrying in 30s", exc)
+                time.sleep(30)
+    finally:
+        tunnel.stop()
 
 
 if __name__ == "__main__":

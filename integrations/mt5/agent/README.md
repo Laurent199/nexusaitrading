@@ -66,6 +66,9 @@ Keep the window open while trading; close it to stop the agent.
 - **"Bridge failed to start"** — MT5 terminal isn't running/logged in, or
   `mt5_path`/`mt5_login`/`mt5_server` are wrong. Log into MT5 manually
   first, then re-run.
+- **First run takes ~1 minute at "Tunnel live"** — normal. The agent waits
+  for Cloudflare's edge to propagate the temporary URL before registering;
+  don't close the window during this.
 - **Tunnel URL keeps changing** — normal for quick tunnels; the agent
   re-registers automatically. If your PC sleeps, restart the agent.
 - **Multiple MT5 accounts on one PC** — run a second agent folder with a
