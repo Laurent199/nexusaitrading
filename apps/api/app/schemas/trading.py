@@ -37,6 +37,11 @@ class AccountConnect(BaseModel):
         return {key: item for key, item in value.items() if key and item}
 
 
+class BridgeEndpointUpdate(BaseModel):
+    bridge_url: str = Field(min_length=8, max_length=500)
+    bridge_token: str | None = Field(default=None, max_length=512)
+
+
 class AccountOut(BaseModel):
     id: uuid.UUID
     platform: str

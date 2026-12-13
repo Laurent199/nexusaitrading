@@ -1,0 +1,12 @@
+{
+  "nexus_api": "https://api.nexusautotrading.online/api/v1",
+  "nexus_email": "you@example.com",
+  "nexus_password": "your-nexus-password",
+  "mt5_login": "12345678",
+  "mt5_password": "your-mt5-master-password",
+  "mt5_server": "YourBroker-Demo",
+  "mt5_path": "C:\\Program Files\\MetaTrader 5\\terminal64.exe",
+  "local_port": 18765,
+  "environment": "demo",
+  "bridge_token": ""
+}

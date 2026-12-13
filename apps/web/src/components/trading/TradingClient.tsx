@@ -644,8 +644,10 @@ export default function TradingClient() {
         <p className="mt-2 text-[11px] text-nexus-muted">
           MT5/MT4, cTrader and IBKR orders run through a bridge — leave Bridge URL
           empty to use the platform&apos;s shared bridge, or enter your own bridge
-          address to trade on your own account. OANDA connects directly with your
-          API token. Credentials are encrypted and never displayed again.
+          address to trade on your own account. The NEXUS MT5 Agent
+          (integrations/mt5/agent) sets this up automatically. OANDA connects
+          directly with your API token. Credentials are encrypted and never
+          displayed again.
         </p>
       </div>
 

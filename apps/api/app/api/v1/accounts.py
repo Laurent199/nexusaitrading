@@ -12,6 +12,7 @@ from app.services import execution_client
 from app.schemas.trading import (
     AccountConnect,
     AccountOut,
+    BridgeEndpointUpdate,
     ExecutionSettingsIn,
     ExecutionSettingsOut,
 )
@@ -103,6 +104,29 @@ async def verify_account(
         "balance": info.get("balance"),
         "equity": info.get("equity"),
     }
+
+
+@router.put("/{account_id}/bridge", response_model=AccountOut)
+async def update_bridge_endpoint(
+    account_id: uuid.UUID,
+    body: BridgeEndpointUpdate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Register/update the bridge endpoint for an account (used by bridge agents)."""
+    account = await _get_owned_account(db, user, account_id)
+    credentials = decrypt_credentials(account.broker_credentials_encrypted)
+    credentials["bridge_url"] = body.bridge_url.rstrip("/")
+    if body.bridge_token:
+        credentials["bridge_token"] = body.bridge_token
+    try:
+        account.broker_credentials_encrypted = encrypt_credentials(credentials)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    account.connection_status = "pending"
+    await db.commit()
+    await db.refresh(account)
+    return account
 
 
 @router.delete("/{account_id}", status_code=204)

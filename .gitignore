@@ -37,3 +37,7 @@ models/artifacts/
 # MetaTrader
 *.ex5
 *.ex4
+
+# MT5 agent local config + downloaded binary
+integrations/mt5/agent/agent.json
+integrations/mt5/agent/cloudflared.exe
