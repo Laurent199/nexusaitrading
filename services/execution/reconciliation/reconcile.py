@@ -12,8 +12,10 @@ Run from apps/api so .env resolves:
 """
 
 import asyncio
+import argparse
 import os
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -36,6 +38,12 @@ from app.security.broker_credentials import decrypt_credentials  # noqa: E402
 from execution.bridge_service import bridge_service  # noqa: E402
 
 INTERVAL = int(os.environ.get("RECONCILE_INTERVAL", "60"))
+USE_GLOBAL_MT5_BRIDGE = os.environ.get("RECONCILE_USE_GLOBAL_MT5_BRIDGE", "false").lower() == "true"
+ACCOUNT_ALLOWLIST = tuple(
+    uuid.UUID(value.strip())
+    for value in os.environ.get("RECONCILE_ACCOUNT_IDS", "").split(",")
+    if value.strip()
+)
 
 
 def _dsn() -> str:
@@ -43,19 +51,54 @@ def _dsn() -> str:
 
 
 async def pending_trades(conn: asyncpg.Connection) -> list[dict]:
-    rows = await conn.fetch(
-        """
-         SELECT o.id AS order_id, o.broker_order_reference, o.account_id,
-             ta.platform, ta.environment, ta.broker_credentials_encrypted, t.id AS trade_id
+    query = """
+        SELECT o.id AS order_id, o.broker_order_reference, o.account_id,
+               o.created_at, o.stop_loss, o.take_profit,
+               ta.platform, ta.environment, ta.broker_credentials_encrypted,
+               t.id AS trade_id, t.entry_price, t.opened_at
         FROM orders o
-        JOIN trades t ON t.order_id = o.id
-         JOIN trading_accounts ta ON ta.id = o.account_id
+        JOIN trading_accounts ta ON ta.id = o.account_id
+        LEFT JOIN trades t ON t.order_id = o.id
         WHERE o.broker_order_reference IS NOT NULL
-          AND t.profit_loss IS NULL
-          AND t.closed_at IS NULL
-        """
-    )
+          AND o.status IN ('filled', 'closed')
+          AND (t.id IS NULL OR t.profit_loss IS NULL)
+    """
+    if ACCOUNT_ALLOWLIST:
+        query += " AND o.account_id = ANY($1::uuid[])"
+        rows = await conn.fetch(query, list(ACCOUNT_ALLOWLIST))
+    else:
+        rows = await conn.fetch(query)
     return [dict(r) for r in rows]
+
+
+def closed_trade_metrics(deals: list[dict]) -> dict | None:
+    """Aggregate a completed position's broker entry/exit deal history."""
+    exit_deals = [d for d in deals if d.get("entry") in ("OUT", "OUT_BY", "INOUT")]
+    if not exit_deals:
+        return None
+    exit_deals.sort(key=lambda deal: deal.get("time", 0))
+    entry_deals = [d for d in deals if d.get("entry") in ("IN", "INOUT")]
+    entry_deals.sort(key=lambda deal: deal.get("time", 0))
+    profit = sum(float(d.get("profit") or 0.0) for d in exit_deals)
+    commission = sum(
+        float(d.get("commission") or 0.0) + float(d.get("fee") or 0.0)
+        for d in exit_deals
+    )
+    swap = sum(float(d.get("swap") or 0.0) for d in exit_deals)
+    last_exit = exit_deals[-1]
+    first_entry = entry_deals[0] if entry_deals else None
+    return {
+        "entry_price": first_entry.get("price") if first_entry else None,
+        "exit_price": last_exit.get("price"),
+        "profit_loss": profit + commission + swap,
+        "commission": commission,
+        "opened_at": (
+            datetime.fromtimestamp(first_entry["time"], tz=timezone.utc)
+            if first_entry and first_entry.get("time")
+            else None
+        ),
+        "closed_at": datetime.fromtimestamp(last_exit["time"], tz=timezone.utc),
+    }
 
 
 async def reconcile_once(conn: asyncpg.Connection) -> list[str]:
@@ -63,13 +106,16 @@ async def reconcile_once(conn: asyncpg.Connection) -> list[str]:
     for row in await pending_trades(conn):
         try:
             adapter = bridge_service.for_platform(row["platform"])
-            credentials = decrypt_credentials(row.get("broker_credentials_encrypted"))
+            if row["platform"] == "mt5" and USE_GLOBAL_MT5_BRIDGE:
+                credentials = {}
+            else:
+                credentials = decrypt_credentials(row.get("broker_credentials_encrypted"))
             if credentials:
                 credentials.setdefault(
                     "environment",
                     "live" if row.get("environment") == "live" else "practice",
                 )
-                await adapter.connect(str(row["account_id"]), credentials)
+            await adapter.connect(str(row["account_id"]), credentials)
             deals = await adapter.get_position_deals(
                 str(row["account_id"]), str(row["broker_order_reference"])
             )
@@ -77,37 +123,55 @@ async def reconcile_once(conn: asyncpg.Connection) -> list[str]:
             outcomes.append(f"bridge error for {row['broker_order_reference']}: {e}")
             continue
 
-        out_deals = [d for d in deals if d["entry"] in ("OUT", "OUT_BY", "INOUT")]
-        if not out_deals:
+        metrics = closed_trade_metrics(deals)
+        if metrics is None:
             continue  # position still open
 
-        # Net result across all closing deals
-        profit = sum(d["profit"] for d in out_deals)
-        commission = sum(d["commission"] + d.get("fee", 0.0) for d in out_deals)
-        swap = sum(d["swap"] for d in out_deals)
-        last = out_deals[-1]
-        closed_at = datetime.fromtimestamp(last["time"], tz=timezone.utc)
-
-        await conn.execute(
-            """
-            UPDATE trades
-            SET exit_price=$2, profit_loss=$3, commission=$4, closed_at=$5
-            WHERE id=$1
-            """,
-            row["trade_id"], last["price"], profit + commission + swap,
-            commission, closed_at,
-        )
+        if row["trade_id"]:
+            await conn.execute(
+                """
+                UPDATE trades
+                SET entry_price=COALESCE(entry_price,$2), exit_price=$3,
+                    profit_loss=$4, commission=$5,
+                    opened_at=COALESCE(opened_at,$6), closed_at=$7
+                WHERE id=$1
+                """,
+                row["trade_id"], metrics["entry_price"], metrics["exit_price"],
+                metrics["profit_loss"], metrics["commission"],
+                metrics["opened_at"] or row["created_at"], metrics["closed_at"],
+            )
+        else:
+            await conn.execute(
+                """
+                INSERT INTO trades
+                    (id, order_id, entry_price, exit_price, stop_loss, take_profit,
+                     profit_loss, commission, opened_at, closed_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                """,
+                uuid.uuid4(), row["order_id"], metrics["entry_price"], metrics["exit_price"],
+                row["stop_loss"], row["take_profit"], metrics["profit_loss"],
+                metrics["commission"], metrics["opened_at"] or row["created_at"],
+                metrics["closed_at"],
+            )
         await conn.execute(
             "UPDATE orders SET status='closed' WHERE id=$1", row["order_id"]
         )
         outcomes.append(
-            f"closed {row['broker_order_reference']}: pnl={profit + commission + swap:.2f}"
+            f"closed {row['broker_order_reference']}: pnl={metrics['profit_loss']:.2f}"
         )
     return outcomes
 
 
 async def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--once", action="store_true", help="reconcile once, then exit")
+    args = parser.parse_args()
     conn = await asyncpg.connect(_dsn())
+    if args.once:
+        for line in await reconcile_once(conn):
+            print(f"[reconcile] {line}", flush=True)
+        await conn.close()
+        return
     print(f"[reconcile] every {INTERVAL}s")
     while True:
         try:

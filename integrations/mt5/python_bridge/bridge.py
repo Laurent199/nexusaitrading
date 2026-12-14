@@ -361,6 +361,22 @@ async def close_position(ticket: int):
     _require_mt5()
     positions = mt5.positions_get(ticket=ticket)
     if not positions:
+        deals = mt5.history_deals_get(position=ticket) or []
+        exit_entries = {
+            mt5.DEAL_ENTRY_OUT,
+            mt5.DEAL_ENTRY_OUT_BY,
+            mt5.DEAL_ENTRY_INOUT,
+        }
+        closed_deals = [deal for deal in deals if deal.entry in exit_entries]
+        if closed_deals:
+            last_exit = max(closed_deals, key=lambda deal: deal.time)
+            return {
+                "ok": True,
+                "already_closed": True,
+                "deal": last_exit.ticket,
+                "price": last_exit.price,
+                "comment": "Position was already closed by the broker",
+            }
         raise HTTPException(404, f"Position {ticket} not found")
     pos = positions[0]
     side = "SELL" if pos.type == mt5.POSITION_TYPE_BUY else "BUY"
