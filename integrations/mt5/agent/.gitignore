@@ -1,0 +1,10 @@
+# Ignore agent configuration file (contains sensitive credentials)
+agent.json
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Windows
+Thumbs.db

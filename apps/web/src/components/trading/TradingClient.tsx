@@ -819,25 +819,41 @@ export default function TradingClient() {
       <div className="rounded border border-bull/30 bg-bull/5 p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="text-[10px] uppercase tracking-widest text-bull">
-            Easiest connect — NEXUS MT5 Agent
+            Easy connect — MT5 Agent Launcher (No Programming Required)
           </div>
-          <button
-            onClick={() => void downloadAgentConfig()}
-            className="rounded bg-bull px-3 py-1 text-[11px] font-semibold text-[#04120b] hover:brightness-110"
-          >
-            ⬇ Download agent.json
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={() => void downloadAgentConfig()}
+              className="rounded border border-bull/50 px-3 py-1 text-[11px] font-semibold text-bull hover:bg-bull/10"
+            >
+              ⬇ Download agent.json
+            </button>
+            <a
+              href="https://github.com/Laurent199/nexusaitrading/tree/main/integrations/mt5/agent"
+              target="_blank"
+              rel="noreferrer"
+              className="rounded bg-bull px-3 py-1 text-[11px] font-semibold text-[#04120b] hover:brightness-110"
+            >
+              ⬇ Download Launcher
+            </a>
+          </div>
         </div>
         <ol className="list-decimal space-y-1 pl-4 text-[11px] text-nexus-muted">
-          <li>On the PC running MetaTrader 5, download the agent folder from{" "}
+          <li><strong>Option 1 (Recommended - No Programming):</strong> Click "Download Launcher" to get the MT5 Agent Launcher.</li>
+          <li>Extract the downloaded files and double-click <code className="font-mono">launcher.bat</code>.</li>
+          <li>A simple window will open - enter your NEXUS email/password and MT5 credentials.</li>
+          <li>Click "Start Agent" - it will automatically connect your MT5 account to NEXUS.</li>
+          <li>Keep the launcher window open while trading. No command line needed!</li>
+        </ol>
+        <div className="mt-3 pt-3 border-t border-bull/20">
+          <p className="text-[11px] text-nexus-muted">
+            <strong>Option 2 (Advanced):</strong> For developers, download the agent folder from{" "}
             <a className="text-nexus-text underline" href="https://github.com/Laurent199/nexusaitrading/tree/main/integrations/mt5/agent" target="_blank" rel="noreferrer">
               GitHub
-            </a>{" "}
-            (agent.py + start_agent.bat + python_bridge).</li>
-          <li>Move the downloaded <code className="font-mono">agent.json</code> into that folder — it already contains your login email.</li>
-          <li>Double-click <code className="font-mono">start_agent.bat</code> and answer the prompts (passwords stay on your PC).</li>
-          <li>The agent registers your account, opens a secure tunnel and verifies automatically — then auto-trade works from anywhere, including your phone.</li>
-        </ol>
+            </a>
+            {" "}and run with Python manually.
+          </p>
+        </div>
       </div>
       )}
 
