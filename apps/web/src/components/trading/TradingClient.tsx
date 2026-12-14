@@ -847,6 +847,14 @@ export default function TradingClient() {
         </ol>
         <div className="mt-3 pt-3 border-t border-bull/20">
           <p className="text-[11px] text-nexus-muted">
+            <strong>Mobile Users:</strong> Run the agent on your PC/VPS, then control trading from your phone.{" "}
+            <a className="text-nexus-text underline" href="https://github.com/Laurent199/nexusaitrading/blob/main/docs/MOBILE_SETUP.md" target="_blank" rel="noreferrer">
+              See Mobile Setup Guide
+            </a>
+          </p>
+        </div>
+        <div className="mt-2 pt-2 border-t border-bull/20">
+          <p className="text-[11px] text-nexus-muted">
             <strong>Option 2 (Advanced):</strong> For developers, download the agent folder from{" "}
             <a className="text-nexus-text underline" href="https://github.com/Laurent199/nexusaitrading/tree/main/integrations/mt5/agent" target="_blank" rel="noreferrer">
               GitHub
