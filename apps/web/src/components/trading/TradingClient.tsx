@@ -31,6 +31,7 @@ interface ExecSettings {
   max_daily_loss_percent: number;
   max_open_positions: number;
   require_confirmation: boolean;
+  probability_threshold: number;
 }
 
 interface Order {
@@ -169,6 +170,7 @@ export default function TradingClient() {
   const authed = useSyncExternalStore(subscribeToToken, hasToken, () => false);
   const [activeTab, setActiveTab] = useState<TradingTab>("trading");
   const [settingsAccountId, setSettingsAccountId] = useState("");
+  const [autoTradingRunning, setAutoTradingRunning] = useState(false);
 
   // connect form
   const [platform, setPlatform] = useState<BrokerPlatform>("mt5");
@@ -396,6 +398,45 @@ export default function TradingClient() {
     }
   };
 
+  const startAutoTrading = async () => {
+    setError(null);
+    try {
+      await api("/trading/auto-trading/start", { method: "POST" });
+      setAutoTradingRunning(true);
+      flash("Auto trading engine started");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start auto trading");
+    }
+  };
+
+  const stopAutoTrading = async () => {
+    setError(null);
+    try {
+      await api("/trading/auto-trading/stop", { method: "POST" });
+      setAutoTradingRunning(false);
+      flash("Auto trading engine stopped");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to stop auto trading");
+    }
+  };
+
+  const checkAutoTradingStatus = async () => {
+    try {
+      const status = await api<{ running: boolean }>("/trading/auto-trading/status");
+      setAutoTradingRunning(status.running);
+    } catch (err) {
+      // Ignore errors for status check
+    }
+  };
+
+  useEffect(() => {
+    if (authed) {
+      checkAutoTradingStatus();
+      const interval = setInterval(checkAutoTradingStatus, 30000);
+      return () => clearInterval(interval);
+    }
+  }, [authed]);
+
   if (!authed) {
     return (
       <div className="rounded border border-nexus-border bg-nexus-panel p-6 text-sm text-nexus-muted">
@@ -461,6 +502,21 @@ export default function TradingClient() {
           Trading
         </h1>
         <div className="flex items-center gap-2">
+          {autoTradingRunning ? (
+            <button
+              onClick={stopAutoTrading}
+              className="rounded border border-bear/50 px-3 py-1 text-xs font-semibold text-bear hover:bg-bear/10"
+            >
+              STOP AUTO-TRADING
+            </button>
+          ) : (
+            <button
+              onClick={startAutoTrading}
+              className="rounded border border-bull/50 px-3 py-1 text-xs font-semibold text-bull hover:bg-bull/10"
+            >
+              START AUTO-TRADING
+            </button>
+          )}
           <button
             onClick={async () => {
               setError(null);
@@ -887,7 +943,7 @@ export default function TradingClient() {
                         Auto-trade
                       </label>
                       <p className="text-xs text-nexus-muted">
-                        Risk {s.max_risk_percent}% · Daily stop {s.max_daily_loss_percent}% · Max {s.max_open_positions} positions
+                        Risk {s.max_risk_percent}% · Daily stop {s.max_daily_loss_percent}% · Max {s.max_open_positions} positions · Prob threshold {s.probability_threshold}%
                       </p>
                       <button
                         type="button"

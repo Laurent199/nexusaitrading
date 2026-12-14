@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from datetime import datetime, timezone
 
@@ -197,6 +198,14 @@ async def close_position(
         trade.closed_at = datetime.now(timezone.utc)
         # profit_loss is filled by reconciliation from broker deal history —
         # contract-size/quote-currency conversion makes client-side math unreliable.
+        # Also populate profit_amount and loss_amount for monetary-based metrics
+        if trade.profit_loss is not None:
+            if trade.profit_loss > 0:
+                trade.profit_amount = trade.profit_loss
+                trade.loss_amount = 0
+            elif trade.profit_loss < 0:
+                trade.profit_amount = 0
+                trade.loss_amount = -trade.profit_loss
     order.status = "closed"
     await db.commit()
     return {
@@ -281,9 +290,19 @@ async def close_broker_position(
 
 
 def realized_pnl_shares(gross_profit: float, gross_loss: float) -> tuple[float | None, float | None]:
+    """Calculate monetary-based P/L percentages.
+
+    Args:
+        gross_profit: Sum of all winning trade P/L (positive amounts)
+        gross_loss: Absolute sum of all losing trade P/L
+
+    Returns:
+        Tuple of (profit_percentage, loss_percentage)
+        Both sum to 100% (ignoring zero-trade edge cases)
+    """
     total = gross_profit + gross_loss
     if total <= 0:
-        return None, None
+        return 0.0, 0.0
     return (
         round(gross_profit / total * 100.0, 1),
         round(gross_loss / total * 100.0, 1),
@@ -312,12 +331,13 @@ async def account_summary(
         "win_rate": None,
         "gross_profit": 0.0,
         "gross_loss": 0.0,
-        "win_profit_percent": None,
-        "loss_percent": None,
+        "win_profit_percent": 0.0,
+        "loss_percent": 0.0,
         "total_pnl": 0.0,
         "today_pnl": 0.0,
     }
     if account_id:
+        # Use profit_amount and loss_amount for monetary-based calculations
         row = (
             await db.execute(
                 select(
@@ -325,14 +345,8 @@ async def account_summary(
                     func.count().filter(Trade.profit_loss > 0),
                     func.count().filter(Trade.profit_loss < 0),
                     func.coalesce(func.sum(Trade.profit_loss), 0),
-                    func.coalesce(
-                        func.sum(case((Trade.profit_loss > 0, Trade.profit_loss), else_=0)),
-                        0,
-                    ),
-                    func.coalesce(
-                        func.sum(case((Trade.profit_loss < 0, -Trade.profit_loss), else_=0)),
-                        0,
-                    ),
+                    func.coalesce(func.sum(Trade.profit_amount), 0),
+                    func.coalesce(func.sum(Trade.loss_amount), 0),
                 )
                 .select_from(Trade)
                 .join(Order, Order.id == Trade.order_id)
@@ -354,7 +368,7 @@ async def account_summary(
             "closed_trades": closed,
             "wins": wins,
             "losses": losses,
-            "win_rate": round(wins / closed, 4) if closed else None,
+            "win_rate": round(wins / closed * 100, 2) if closed else 0.0,
             "gross_profit": round(gross_profit, 2),
             "gross_loss": round(gross_loss, 2),
             "win_profit_percent": win_profit_percent,
@@ -433,3 +447,87 @@ async def kill_switch(user: User = Depends(get_current_user), db: AsyncSession =
         row.enabled = False
     await db.commit()
     return {"detail": "Automated trading disabled for all your accounts"}
+
+
+# Global engine instance storage (in production, use proper dependency injection)
+_active_engines: dict[str, "app.services.auto_trading_engine.AutoTradingEngine"] = {}
+
+
+@router.post("/auto-trading/start")
+async def start_auto_trading(
+    account_id: uuid.UUID | None = None,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Start the automated trading engine for the user."""
+    from app.services.auto_trading_engine import AutoTradingEngine
+
+    # Check if already running
+    engine_key = str(user.id)
+    if engine_key in _active_engines:
+        return {"detail": "Auto trading engine is already running"}
+
+    # Verify account exists and belongs to user
+    if account_id:
+        account = await _get_owned_account(db, user, account_id)
+    else:
+        account = await db.scalar(
+            select(TradingAccount).where(TradingAccount.user_id == user.id).limit(1)
+        )
+
+    if account is None:
+        raise HTTPException(404, "No trading account found")
+
+    # Check execution settings
+    exec_settings = await db.scalar(
+        select(ExecutionSetting).where(ExecutionSetting.account_id == account.id)
+    )
+    if exec_settings is None or not exec_settings.enabled:
+        raise HTTPException(
+            400,
+            "Automated trading is not enabled for this account. "
+            "Enable it in execution settings first."
+        )
+
+    # Create and start engine
+    engine = AutoTradingEngine(db)
+    _active_engines[engine_key] = engine
+
+    # Start in background
+    asyncio.create_task(engine.start(str(user.id), str(account.id) if account_id else None))
+
+    return {
+        "detail": "Auto trading engine started",
+        "account_id": str(account.id),
+        "platform": account.platform,
+    }
+
+
+@router.post("/auto-trading/stop")
+async def stop_auto_trading(
+    user: User = Depends(get_current_user),
+):
+    """Stop the automated trading engine for the user."""
+    engine_key = str(user.id)
+    if engine_key not in _active_engines:
+        return {"detail": "Auto trading engine is not running"}
+
+    engine = _active_engines[engine_key]
+    await engine.stop()
+    del _active_engines[engine_key]
+
+    return {"detail": "Auto trading engine stopped"}
+
+
+@router.get("/auto-trading/status")
+async def auto_trading_status(
+    user: User = Depends(get_current_user),
+):
+    """Get the status of the automated trading engine."""
+    engine_key = str(user.id)
+    is_running = engine_key in _active_engines
+
+    return {
+        "running": is_running,
+        "user_id": str(user.id),
+    }

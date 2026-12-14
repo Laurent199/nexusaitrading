@@ -35,6 +35,7 @@ class ExecutionSetting(Base):
     max_daily_loss_percent: Mapped[float] = mapped_column(Numeric(6, 3), default=2.0)
     max_open_positions: Mapped[int] = mapped_column(Integer, default=3)
     require_confirmation: Mapped[bool] = mapped_column(Boolean, default=True)
+    probability_threshold: Mapped[float] = mapped_column(Numeric(5, 2), default=75.0)  # Min score for auto-execution
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -78,6 +79,8 @@ class Trade(Base):
     stop_loss: Mapped[float | None] = mapped_column(Numeric(20, 10))
     take_profit: Mapped[float | None] = mapped_column(Numeric(20, 10))
     profit_loss: Mapped[float | None] = mapped_column(Numeric(18, 4))
+    profit_amount: Mapped[float | None] = mapped_column(Numeric(18, 4))  # Absolute profit for winning trades
+    loss_amount: Mapped[float | None] = mapped_column(Numeric(18, 4))  # Absolute loss for losing trades
     commission: Mapped[float | None] = mapped_column(Numeric(18, 4))
     opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

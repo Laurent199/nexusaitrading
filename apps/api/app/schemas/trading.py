@@ -61,6 +61,7 @@ class ExecutionSettingsIn(BaseModel):
     max_daily_loss_percent: float | None = Field(default=None, ge=0, le=100)
     max_open_positions: int | None = Field(default=None, ge=1, le=100)
     require_confirmation: bool | None = None
+    probability_threshold: float | None = Field(default=None, ge=0, le=100)
 
     @model_validator(mode="after")
     def reject_null_numeric_limits(self):
@@ -77,6 +78,7 @@ class ExecutionSettingsOut(BaseModel):
     max_daily_loss_percent: float
     max_open_positions: int
     require_confirmation: bool
+    probability_threshold: float
 
     model_config = {"from_attributes": True}
 

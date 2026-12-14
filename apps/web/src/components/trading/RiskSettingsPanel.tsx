@@ -18,6 +18,7 @@ interface RiskSettings {
   max_daily_loss_percent: number;
   max_open_positions: number;
   require_confirmation: boolean;
+  probability_threshold: number;
 }
 
 interface RiskFormValues {
@@ -25,6 +26,7 @@ interface RiskFormValues {
   dailyLossLimitPercent: string;
   maxOpenPositions: string;
   requireConfirmation: boolean;
+  probabilityThreshold: string;
 }
 
 const DEFAULTS: RiskFormValues = {
@@ -32,6 +34,7 @@ const DEFAULTS: RiskFormValues = {
   dailyLossLimitPercent: "2",
   maxOpenPositions: "3",
   requireConfirmation: true,
+  probabilityThreshold: "75",
 };
 
 const formFromSettings = (settings: RiskSettings): RiskFormValues => ({
@@ -39,6 +42,7 @@ const formFromSettings = (settings: RiskSettings): RiskFormValues => ({
   dailyLossLimitPercent: String(settings.max_daily_loss_percent),
   maxOpenPositions: String(settings.max_open_positions),
   requireConfirmation: settings.require_confirmation,
+  probabilityThreshold: String(settings.probability_threshold),
 });
 
 export default function RiskSettingsPanel({ account }: { account: AccountSummary }) {
@@ -82,6 +86,7 @@ export default function RiskSettingsPanel({ account }: { account: AccountSummary
     const maxRisk = Number(nextValues.maxRiskPercent);
     const dailyLoss = Number(nextValues.dailyLossLimitPercent);
     const maxPositions = Number(nextValues.maxOpenPositions);
+    const probThreshold = Number(nextValues.probabilityThreshold);
 
     if (!nextValues.maxRiskPercent.trim() || !Number.isFinite(maxRisk) || maxRisk < 0.1 || maxRisk > 100) {
       setError("Max risk per trade must be between 0.1% and 100%.");
@@ -95,6 +100,10 @@ export default function RiskSettingsPanel({ account }: { account: AccountSummary
       setError("Max open positions must be a whole number between 1 and 100.");
       return;
     }
+    if (!nextValues.probabilityThreshold.trim() || !Number.isFinite(probThreshold) || probThreshold < 0 || probThreshold > 100) {
+      setError("Probability threshold must be between 0% and 100%.");
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -106,6 +115,7 @@ export default function RiskSettingsPanel({ account }: { account: AccountSummary
           max_daily_loss_percent: dailyLoss,
           max_open_positions: maxPositions,
           require_confirmation: nextValues.requireConfirmation,
+          probability_threshold: probThreshold,
         }),
       });
       setValues(formFromSettings(saved));
@@ -205,6 +215,22 @@ export default function RiskSettingsPanel({ account }: { account: AccountSummary
               className="mt-2 w-full rounded border border-nexus-border bg-nexus-panel px-3 font-mono text-sm text-nexus-text outline-none focus:border-bull"
             />
             <span className="mt-2 block text-xs leading-5 text-nexus-muted">The maximum number of simultaneous filled trades allowed on this account.</span>
+          </label>
+
+          <label className="block rounded border border-nexus-border/70 bg-nexus-bg p-4" htmlFor="probability-threshold">
+            <span className="text-sm font-medium text-nexus-text">Probability Threshold %</span>
+            <input
+              id="probability-threshold"
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              required
+              value={values.probabilityThreshold}
+              onChange={(event) => update({ probabilityThreshold: event.target.value })}
+              className="mt-2 w-full rounded border border-nexus-border bg-nexus-panel px-3 font-mono text-sm text-nexus-text outline-none focus:border-bull"
+            />
+            <span className="mt-2 block text-xs leading-5 text-nexus-muted">Minimum win probability score required for auto-execution. Only pairs scoring above this threshold will trigger automated trades.</span>
           </label>
 
           <div className="rounded border border-nexus-border/70 bg-nexus-bg p-4">
