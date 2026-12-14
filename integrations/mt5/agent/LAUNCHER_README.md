@@ -2,6 +2,18 @@
 
 **Easy-to-use desktop application for non-programmers to connect their MT5 account to NEXUS.**
 
+## 📱 Mobile Trading Support
+
+**Important:** The MT5 Agent must run on a Windows PC (where MetaTrader 5 is installed), but you can control everything from your mobile phone!
+
+- Run the agent on your PC or VPS
+- Use the NEXUS mobile web app to control trading
+- View account balance, positions, and P/L from anywhere
+- Enable/disable auto-trading from your phone
+- Place manual orders from mobile
+
+📖 **For detailed mobile setup instructions, see:** [Mobile Setup Guide](https://github.com/Laurent199/nexusaitrading/blob/main/docs/MOBILE_SETUP.md)
+
 ## How to Use
 
 ### Step 1: Download the Launcher
