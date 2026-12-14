@@ -148,7 +148,15 @@ async def health():
     term = mt5.terminal_info()
     return {
         "status": "ok",
-        "terminal": {"name": term.name, "build": term.build} if term else None,
+        "terminal": {
+            "name": term.name,
+            "build": term.build,
+            "connected": bool(getattr(term, "connected", False)),
+            "trade_allowed": bool(getattr(term, "trade_allowed", False)),
+            "tradeapi_disabled": bool(getattr(term, "tradeapi_disabled", True)),
+        }
+        if term
+        else None,
         "account": {
             "login": account.login,
             "server": account.server,
@@ -165,6 +173,7 @@ async def health():
 async def account():
     """Full MT5 account state — balance, equity, margin, floating P/L."""
     _require_mt5()
+    term = mt5.terminal_info()
     acc = mt5.account_info()
     if acc is None:
         raise HTTPException(503, "No account info")
@@ -183,6 +192,8 @@ async def account():
         "margin_level": acc.margin_level,
         "profit": acc.profit,
         "trade_allowed": bool(acc.trade_allowed),
+        "terminal_trade_allowed": bool(getattr(term, "trade_allowed", False)) if term else False,
+        "terminal_tradeapi_disabled": bool(getattr(term, "tradeapi_disabled", True)) if term else True,
     }
 
 

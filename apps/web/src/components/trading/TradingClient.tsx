@@ -76,6 +76,8 @@ interface AccountInfo {
   margin_level?: number;
   profit?: number;
   trade_allowed?: boolean;
+  terminal_trade_allowed?: boolean;
+  terminal_tradeapi_disabled?: boolean;
 }
 
 interface AccountSummary {
@@ -492,7 +494,11 @@ export default function TradingClient() {
             </span>
             <span className="text-[10px] text-nexus-muted">
               {summary.account?.server ?? ""} · {summary.account?.currency ?? ""} ·{" "}
-              {summary.account?.trade_allowed === false ? "trade disabled" : "trade allowed"}
+              {summary.account?.trade_allowed === false ||
+              summary.account?.terminal_trade_allowed === false ||
+              summary.account?.terminal_tradeapi_disabled === true
+                ? "trade disabled"
+                : "trade allowed"}
             </span>
           </div>
           {!summary.bridge_reachable || !summary.account ? (

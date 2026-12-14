@@ -60,7 +60,7 @@ async def load_candles(conn: asyncpg.Connection, symbol: str, timeframe: str) ->
         FROM market_candles mc
         JOIN instruments i ON i.id = mc.instrument_id
         JOIN data_sources ds ON ds.id = mc.source_id
-        WHERE i.symbol = $1 AND mc.timeframe = $2
+        WHERE i.symbol = $1 AND mc.timeframe = $2 AND ds.enabled = TRUE
         ORDER BY mc.open_time DESC
         LIMIT $3
         """,
@@ -163,10 +163,12 @@ async def main() -> None:
     dsn = os.environ.get("DATABASE_URL", "")
     if not dsn:
         sys.exit("DATABASE_URL is not set")
-    conn = await asyncpg.connect(dsn.replace("postgresql+asyncpg://", "postgresql://"))
+    conn = None
 
     while True:
         try:
+            if conn is None or conn.is_closed():
+                conn = await asyncpg.connect(dsn.replace("postgresql+asyncpg://", "postgresql://"))
             models = await load_models(conn)
             if not models:
                 print("[info] no trained models registered yet — run training/train.py first")
@@ -177,10 +179,13 @@ async def main() -> None:
                     print(f"[error] {m['model_name']}: {e}", flush=True)
         except Exception as e:
             print(f"[error] {e}", flush=True)
+            if conn is not None and conn.is_closed():
+                conn = None
         if args.once:
             break
         await asyncio.sleep(args.interval)
-    await conn.close()
+    if conn is not None and not conn.is_closed():
+        await conn.close()
 
 
 if __name__ == "__main__":

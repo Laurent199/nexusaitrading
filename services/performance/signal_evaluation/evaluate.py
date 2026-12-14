@@ -88,19 +88,24 @@ async def main() -> None:
     dsn = os.environ.get("DATABASE_URL", "")
     if not dsn:
         sys.exit("DATABASE_URL is not set")
-    conn = await asyncpg.connect(dsn.replace("postgresql+asyncpg://", "postgresql://"))
+    conn = None
 
     while True:
         try:
+            if conn is None or conn.is_closed():
+                conn = await asyncpg.connect(dsn.replace("postgresql+asyncpg://", "postgresql://"))
             n = await evaluate(conn)
             if n:
                 print(f"[{datetime.now(timezone.utc).isoformat()}] evaluated {n} predictions", flush=True)
         except Exception as e:
             print(f"[error] {e}", flush=True)
+            if conn is not None and conn.is_closed():
+                conn = None
         if args.once:
             break
         await asyncio.sleep(args.interval)
-    await conn.close()
+    if conn is not None and not conn.is_closed():
+        await conn.close()
 
 
 if __name__ == "__main__":

@@ -12,7 +12,11 @@ Run from apps/api so .env resolves:
 
 Env:
     EXECUTOR_ENABLED        master switch for this loop (default false)
-    EXECUTOR_INTERVAL       seconds between scans (default 30)
+    EXECUTOR_ACCOUNT_IDS     optional comma-separated account UUID allowlist
+    EXECUTOR_USE_GLOBAL_MT5_BRIDGE use server MT5_BRIDGE_URL/TOKEN without decrypting per-account credentials
+    EXECUTOR_INTERVAL       seconds between scans (default 1)
+    EXECUTOR_MIN_CONFIDENCE minimum directional model probability (default 0.75)
+    EXECUTOR_ADVERSE_EXIT_CONFIDENCE probability to close on a fresh reversal (default 0.80)
     EXECUTOR_MODEL_STATUSES comma-separated ai_models.status allowed
                             (default "active" — conservative)
     EXECUTOR_MAX_AGE_MIN    ignore predictions older than this (default 15)
@@ -45,18 +49,24 @@ if _env.exists():
 
 from app.security.broker_credentials import decrypt_credentials  # noqa: E402
 from execution.bridge_service import bridge_service  # noqa: E402
-from execution.gateway.gateway import dispatch_market_order  # noqa: E402
+from execution.gateway.gateway import dispatch_close, dispatch_market_order  # noqa: E402
 
 ENABLED = os.environ.get("EXECUTOR_ENABLED", "false").lower() == "true"
-INTERVAL = int(os.environ.get("EXECUTOR_INTERVAL", "30"))
+USE_GLOBAL_MT5_BRIDGE = os.environ.get("EXECUTOR_USE_GLOBAL_MT5_BRIDGE", "false").lower() == "true"
+ACCOUNT_ALLOWLIST = tuple(
+    uuid.UUID(value.strip())
+    for value in os.environ.get("EXECUTOR_ACCOUNT_IDS", "").split(",")
+    if value.strip()
+)
+INTERVAL = max(1, int(os.environ.get("EXECUTOR_INTERVAL", "1")))
 MODEL_STATUSES = tuple(
     s.strip() for s in os.environ.get("EXECUTOR_MODEL_STATUSES", "active").split(",") if s.strip()
 )
 MAX_AGE_MIN = int(os.environ.get("EXECUTOR_MAX_AGE_MIN", "15"))
 MAX_VOLUME = float(os.environ.get("EXECUTOR_MAX_VOLUME", "0.5"))
-MIN_CONFIDENCE = float(os.environ.get("EXECUTOR_MIN_CONFIDENCE", "0.55"))
-# Live data shows >=0.75 confidence is miscalibrated (31% acc) — cap it.
-MAX_CONFIDENCE = float(os.environ.get("EXECUTOR_MAX_CONFIDENCE", "0.75"))
+MIN_CONFIDENCE = float(os.environ.get("EXECUTOR_MIN_CONFIDENCE", "0.75"))
+MAX_CONFIDENCE = float(os.environ.get("EXECUTOR_MAX_CONFIDENCE", "1.0"))
+ADVERSE_EXIT_CONFIDENCE = float(os.environ.get("EXECUTOR_ADVERSE_EXIT_CONFIDENCE", "0.80"))
 TREND_FILTER = os.environ.get("EXECUTOR_TREND_FILTER", "true").lower() == "true"
 # Require N distinct models to agree on the same symbol/tf/direction
 MIN_MODELS = int(os.environ.get("EXECUTOR_MIN_MODELS", "1"))
@@ -80,29 +90,33 @@ def _env_bool(name: str) -> bool:
 
 async def enabled_accounts(conn: asyncpg.Connection) -> list[dict]:
     """Accounts opted into automation, joined with their risk settings."""
+    query = """
+        SELECT ta.id AS account_id, ta.user_id, ta.platform,
+               ta.environment, ta.broker_credentials_encrypted,
+               es.max_risk_percent,
+               es.max_daily_loss_percent, es.max_open_positions
+        FROM execution_settings es
+        JOIN trading_accounts ta ON ta.id = es.account_id
+        LEFT JOIN user_subscriptions us ON us.user_id = ta.user_id
+        LEFT JOIN subscription_plans sp ON sp.slug = us.plan_slug
+        WHERE es.enabled = TRUE
+          AND es.require_confirmation = FALSE
+          AND (
+              ta.environment <> 'live'
+              OR (us.status = 'active' AND (
+                  (sp.live_execution AND (us.expires_at IS NULL OR us.expires_at > NOW()))
+                  OR COALESCE(us.usage_credits, 0) > 0
+              ))
+          )
+    """
+    if ACCOUNT_ALLOWLIST:
+        query += " AND ta.id = ANY($1::uuid[])"
+        rows = await conn.fetch(query, list(ACCOUNT_ALLOWLIST))
+    else:
+        rows = await conn.fetch(query)
     return [
         dict(r)
-        for r in await conn.fetch(
-            """
-            SELECT ta.id AS account_id, ta.user_id, ta.platform,
-                   ta.environment, ta.broker_credentials_encrypted,
-                   es.max_risk_percent,
-                   es.max_daily_loss_percent, es.max_open_positions
-            FROM execution_settings es
-            JOIN trading_accounts ta ON ta.id = es.account_id
-            LEFT JOIN user_subscriptions us ON us.user_id = ta.user_id
-            LEFT JOIN subscription_plans sp ON sp.slug = us.plan_slug
-            WHERE es.enabled = TRUE
-              AND es.require_confirmation = FALSE
-              AND (
-                  ta.environment <> 'live'
-                  OR (us.status = 'active' AND (
-                      (sp.live_execution AND (us.expires_at IS NULL OR us.expires_at > NOW()))
-                      OR COALESCE(us.usage_credits, 0) > 0
-                  ))
-              )
-            """
-        )
+        for r in rows
     ]
 
 
@@ -118,15 +132,18 @@ async def open_positions_by_account(accounts: list[dict]) -> dict[str, list[dict
 async def candidate_predictions(conn: asyncpg.Connection) -> list[dict]:
     rows = await conn.fetch(
         """
-        SELECT p.id, p.direction, p.entry_reference, p.stop_loss,
+          SELECT p.id, p.direction, p.entry_reference, p.stop_loss,
                p.take_profit, p.probability_up, p.probability_down,
-               p.timeframe, i.symbol, m.status AS model_status
+               p.timeframe, p.generated_at, i.symbol, m.status AS model_status
         FROM predictions p
         JOIN instruments i ON i.id = p.instrument_id
         LEFT JOIN ai_models m ON m.id = p.model_id
         WHERE p.status = 'active'
           AND p.direction IN ('BUY', 'SELL')
           AND p.stop_loss IS NOT NULL
+          AND p.take_profit IS NOT NULL
+          AND i.category = 'forex'
+          AND i.enabled = TRUE
           AND p.generated_at > NOW() - make_interval(mins => $1)
           AND (m.id IS NULL OR m.status = ANY($2::text[]))
           AND NOT EXISTS (
@@ -138,6 +155,94 @@ async def candidate_predictions(conn: asyncpg.Connection) -> list[dict]:
         list(MODEL_STATUSES),
     )
     return [dict(r) for r in rows]
+
+
+def directional_probability(prediction: dict) -> float:
+    """Return the model probability for the prediction's chosen direction."""
+    key = "probability_up" if prediction.get("direction") == "BUY" else "probability_down"
+    value = prediction.get(key)
+    try:
+        probability = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return probability if 0.0 <= probability <= 1.0 else 0.0
+
+
+def valid_bracket(prediction: dict) -> bool:
+    """Require entry, stop, and target to bracket the market in trade direction."""
+    try:
+        entry = float(prediction["entry_reference"])
+        stop = float(prediction["stop_loss"])
+        target = float(prediction["take_profit"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if prediction.get("direction") == "BUY":
+        return stop < entry < target
+    if prediction.get("direction") == "SELL":
+        return target < entry < stop
+    return False
+
+
+def account_trading_gate(platform: str, account_info: dict | None) -> str | None:
+    """Return a fail-closed reason when account equity or MT5 permission is absent."""
+    if not account_info:
+        return "broker account data unavailable"
+    try:
+        equity = float(account_info.get("equity") or 0.0)
+    except (TypeError, ValueError):
+        return "broker equity unavailable"
+    if equity <= 0:
+        return "broker equity unavailable"
+    if platform == "mt5":
+        if account_info.get("trade_allowed") is not True:
+            return "MT5 account trading not allowed"
+        if account_info.get("terminal_trade_allowed") is not True:
+            return "MT5 terminal Algo Trading disabled or unavailable"
+        if account_info.get("terminal_tradeapi_disabled") is True:
+            return "MT5 terminal API trading disabled"
+    return None
+
+
+def rank_predictions(predictions: list[dict]) -> list[dict]:
+    """Filter invalid/under-threshold signals, then rank by directional score."""
+    eligible = [
+        prediction
+        for prediction in predictions
+        if MIN_CONFIDENCE <= directional_probability(prediction) <= MAX_CONFIDENCE
+        and valid_bracket(prediction)
+    ]
+    return sorted(eligible, key=directional_probability, reverse=True)
+
+
+def adverse_signal_for_position(
+    position: dict,
+    opened_at: datetime,
+    predictions: list[dict],
+) -> dict | None:
+    """Find a fresh, high-confidence prediction against an open position."""
+    position_side = str(position.get("type", "")).upper()
+    if position_side not in {"BUY", "SELL"}:
+        return None
+    symbol = str(position.get("symbol", "")).upper().replace("/", "")
+    if opened_at.tzinfo is None:
+        opened_at = opened_at.replace(tzinfo=timezone.utc)
+    adverse_side = "SELL" if position_side == "BUY" else "BUY"
+    candidates = []
+    for prediction in predictions:
+        signal_time = prediction.get("generated_at")
+        if not isinstance(signal_time, datetime):
+            continue
+        if signal_time.tzinfo is None:
+            signal_time = signal_time.replace(tzinfo=timezone.utc)
+        if (
+            str(prediction.get("direction", "")).upper() != adverse_side
+            or str(prediction.get("symbol", "")).upper().replace("/", "") != symbol
+            or signal_time <= opened_at
+        ):
+            continue
+        if directional_probability(prediction) >= ADVERSE_EXIT_CONFIDENCE:
+            candidates.append(prediction)
+    return max(candidates, key=directional_probability, default=None)
 
 
 async def trend_allows(conn: asyncpg.Connection, symbol: str, timeframe: str, side: str) -> bool:
@@ -285,11 +390,13 @@ async def execute_prediction(
     if n < MIN_SAMPLES or acc < MIN_ACCURACY:
         return f"skip: {symbol} {pred['timeframe']} acc={acc:.0%} n={n} below gate"
 
-    # Confidence band — live eval shows >=0.75 is miscalibrated
+    # Recheck the threshold after ranking before dispatch.
     raw_p = pred["probability_up"] if pred["direction"] == "BUY" else pred["probability_down"]
     p_dir = float(raw_p) if raw_p is not None else 0.0
     if p_dir < MIN_CONFIDENCE or p_dir > MAX_CONFIDENCE:
         return f"skip: confidence {p_dir:.2f} outside [{MIN_CONFIDENCE},{MAX_CONFIDENCE}]"
+    if not valid_bracket(pred):
+        return "skip: prediction has invalid stop-loss/take-profit bracket"
 
     if TREND_FILTER and not await trend_allows(conn, symbol, pred["timeframe"], pred["direction"]):
         return f"skip: trend filter ({pred['direction']} against EMA-50)"
@@ -299,8 +406,10 @@ async def execute_prediction(
         if n_models < MIN_MODELS:
             return f"skip: consensus {n_models}<{MIN_MODELS} models"
 
-    account_info = await adapter.get_account_info(account_id)
-    equity = float(account_info["equity"]) if account_info and account_info.get("equity") else 0.0
+    account_info = account.get("_account_info")
+    if account_info is None:
+        account_info = await adapter.get_account_info(account_id)
+    equity = float(account_info.get("equity") or 0.0) if account_info else 0.0
     if equity <= 0:
         return "skip: no equity"
     if await daily_loss_breached(conn, account, equity):
@@ -357,7 +466,10 @@ async def execute_prediction(
                 "UPDATE orders SET status='submitted' WHERE id=$1",
                 order_id,
             )
-            return f"QUEUED {pred['direction']} {volume} {symbol} for MT4 EA"
+            return (
+                f"QUEUED {pred['direction']} {volume} {symbol} probability={p_dir:.3f} "
+                f"entry_reference={pred['entry_reference']} for MT4 EA"
+            )
         await conn.execute(
             "UPDATE orders SET status='filled', broker_order_reference=$2 WHERE id=$1",
             order_id, result.broker_ref,
@@ -383,13 +495,19 @@ async def execute_prediction(
             """,
             account["user_id"],
         )
-        return f"FILLED {pred['direction']} {volume} {symbol} @ {result.price} ticket={result.broker_ref}"
+        return (
+            f"FILLED {pred['direction']} {volume} {symbol} probability={p_dir:.3f} "
+            f"@ {result.price} ticket={result.broker_ref}"
+        )
 
     await conn.execute(
         "UPDATE orders SET status='rejected', error=$2 WHERE id=$1",
         order_id, (result.error or "unknown")[:1000],
     )
-    return f"REJECTED {symbol}: {result.error}"
+    return (
+        f"REJECTED {pred['direction']} {symbol} probability={p_dir:.3f} "
+        f"entry_reference={pred['entry_reference']}: {result.error}"
+    )
 
 
 async def scan_once(conn: asyncpg.Connection) -> list[str]:
@@ -406,13 +524,21 @@ async def scan_once(conn: asyncpg.Connection) -> list[str]:
         account_id = str(account["account_id"])
         try:
             adapter = bridge_service.for_platform(account["platform"])
-            credentials = decrypt_credentials(account.get("broker_credentials_encrypted"))
+            if account["platform"] == "mt5" and USE_GLOBAL_MT5_BRIDGE:
+                credentials = {}
+            else:
+                credentials = decrypt_credentials(account.get("broker_credentials_encrypted"))
             credentials.setdefault(
                 "environment",
                 "live" if account.get("environment") == "live" else "practice",
             )
-            await adapter.connect(account_id, credentials)
+            account_info = await adapter.connect(account_id, credentials)
+            gate = account_trading_gate(account["platform"], account_info)
+            if gate:
+                outcomes.append(f"gated: {gate} for account {account_id}")
+                continue
             account["_adapter"] = adapter
+            account["_account_info"] = account_info
             accounts.append(account)
         except Exception as exc:  # noqa: BLE001
             outcomes.append(
@@ -421,9 +547,14 @@ async def scan_once(conn: asyncpg.Connection) -> list[str]:
     if not accounts:
         return outcomes or ["gated: no configured broker bridges"]
 
-    preds = await candidate_predictions(conn)
-    if not preds:
-        return outcomes + ["no candidates"]
+    preds = rank_predictions(await candidate_predictions(conn))
+    no_candidate_reason = (
+        f"no candidates above probability threshold {MIN_CONFIDENCE:.2f}"
+        if not preds
+        else None
+    )
+
+    exit_signals = await adverse_exit_predictions(conn)
 
     try:
         positions_by_account = await open_positions_by_account(accounts)
@@ -442,17 +573,31 @@ async def scan_once(conn: asyncpg.Connection) -> list[str]:
     }
 
     scores = await symbol_scores(conn)
-    # Highest win-rate pairs first so proven buckets get the limited slots.
-    preds.sort(
-        key=lambda p: (
-            scores.get((p["symbol"], p["timeframe"]), (0, 0.0))[1],
-            scores.get((p["symbol"], p["timeframe"]), (0, 0.0))[0],
-        ),
-        reverse=True,
-    )
-    for pred in preds:
-        for account in accounts:
-            account_id = str(account["account_id"])
+
+    for account in accounts:
+        account_id = str(account["account_id"])
+        open_positions = positions_by_account[account_id]
+        outcomes.extend(
+            await close_adverse_positions(conn, account, open_positions, exit_signals)
+        )
+        positions_by_account[account_id] = [
+            position
+            for position in open_positions
+            if not position.get("_nexus_closed")
+        ]
+        busy_by_account[account_id] = {
+            str(position.get("symbol", "")).upper().replace("/", "")
+            for position in positions_by_account[account_id]
+            if position.get("symbol")
+        }
+        open_count_by_account[account_id] = len(positions_by_account[account_id])
+
+    if no_candidate_reason:
+        return outcomes + [no_candidate_reason]
+
+    for account in accounts:
+        account_id = str(account["account_id"])
+        for pred in preds:
             try:
                 outcome = await execute_prediction(
                     conn,
@@ -463,12 +608,99 @@ async def scan_once(conn: asyncpg.Connection) -> list[str]:
                     open_count_by_account[account_id],
                 )
                 outcomes.append(outcome)
-                if outcome.startswith("FILLED"):
-                    sym = pred["symbol"].upper().replace("/", "")
-                    busy_by_account[account_id].add(sym)
-                    open_count_by_account[account_id] += 1
             except Exception as e:  # noqa: BLE001
                 outcomes.append(f"error {pred['symbol']}: {e}")
+                break
+            if not outcome.startswith("skip:"):
+                break
+    return outcomes
+
+
+async def adverse_exit_predictions(conn: asyncpg.Connection) -> list[dict]:
+    """Fetch fresh directional predictions used to protect existing positions."""
+    rows = await conn.fetch(
+        """
+        SELECT p.direction, p.probability_up, p.probability_down,
+               p.generated_at, i.symbol
+        FROM predictions p
+        JOIN instruments i ON i.id = p.instrument_id
+        LEFT JOIN ai_models m ON m.id = p.model_id
+        WHERE p.status = 'active'
+          AND p.direction IN ('BUY', 'SELL')
+          AND p.generated_at > NOW() - make_interval(mins => $1)
+          AND (m.id IS NULL OR m.status = ANY($2::text[]))
+          AND i.category = 'forex'
+          AND i.enabled = TRUE
+        ORDER BY p.generated_at DESC
+        """,
+        MAX_AGE_MIN,
+        list(MODEL_STATUSES),
+    )
+    return [dict(row) for row in rows]
+
+
+async def close_adverse_positions(
+    conn: asyncpg.Connection,
+    account: dict,
+    positions: list[dict],
+    predictions: list[dict],
+) -> list[str]:
+    """Close positions with a fresh high-confidence opposite signal."""
+    if not positions:
+        return []
+    account_id = str(account["account_id"])
+    orders = await conn.fetch(
+        """
+        SELECT o.id, o.side, o.created_at, o.broker_order_reference, i.symbol
+        FROM orders o
+        JOIN instruments i ON i.id = o.instrument_id
+        LEFT JOIN trades t ON t.order_id = o.id
+        WHERE o.account_id = $1 AND o.status = 'filled'
+          AND (t.id IS NULL OR t.closed_at IS NULL)
+        ORDER BY o.created_at DESC
+        """,
+        account["account_id"],
+    )
+    outcomes = []
+    for position in positions:
+        symbol = str(position.get("symbol", "")).upper().replace("/", "")
+        side = str(position.get("type", "")).upper()
+        matching = [
+            order
+            for order in orders
+            if str(order["symbol"]).upper().replace("/", "") == symbol
+            and str(order["side"]).upper() == side
+        ]
+        ticket = str(position.get("ticket", ""))
+        exact = [row for row in matching if str(row["broker_order_reference"] or "") == ticket]
+        if exact:
+            matching = exact
+        if len(matching) != 1:
+            if matching:
+                outcomes.append(f"skip auto-close {symbol}: ambiguous open order mapping")
+            continue
+        order = matching[0]
+        reversal = adverse_signal_for_position(position, order["created_at"], predictions)
+        if reversal is None:
+            continue
+        result = await dispatch_close(
+            position["ticket"], platform=account["platform"], account_id=account_id
+        )
+        if not result.ok:
+            outcomes.append(f"AUTO-CLOSE-REJECTED {symbol}: {result.error}")
+            continue
+        await conn.execute("UPDATE orders SET status = 'closed' WHERE id = $1", order["id"])
+        await conn.execute(
+            "UPDATE trades SET exit_price = $2, closed_at = NOW() WHERE order_id = $1",
+            order["id"],
+            result.price,
+        )
+        position["_nexus_closed"] = True
+        probability = directional_probability(reversal)
+        outcomes.append(
+            f"AUTO-CLOSED {side} {symbol} ticket={ticket} reason=opposite-signal "
+            f"probability={probability:.3f}"
+        )
     return outcomes
 
 
@@ -476,15 +708,24 @@ async def main() -> None:
         if not ENABLED:
             print("EXECUTOR_ENABLED=false — exiting. Set it true to run the loop.")
             return
-        conn = await asyncpg.connect(_dsn())
+        conn = None
         print(f"[executor] scanning every {INTERVAL}s (models: {MODEL_STATUSES})")
         while True:
+            cycle_started = asyncio.get_running_loop().time()
             try:
+                if conn is None or conn.is_closed():
+                    conn = await asyncpg.connect(_dsn())
                 for line in await scan_once(conn):
-                    print(f"[executor] {line}", flush=True)
+                    timestamp = datetime.now(timezone.utc).isoformat()
+                    print(f"[executor] {timestamp} {line}", flush=True)
             except Exception as e:  # noqa: BLE001
                 print(f"[executor] scan error: {e}", flush=True)
-            await asyncio.sleep(INTERVAL)
+                if conn is not None and conn.is_closed():
+                    conn = None
+            elapsed = asyncio.get_running_loop().time() - cycle_started
+            if elapsed > 2.0:
+                print(f"[executor] slow scan: {elapsed:.3f}s", flush=True)
+            await asyncio.sleep(max(0.0, INTERVAL - elapsed))
 
 
 if __name__ == "__main__":
