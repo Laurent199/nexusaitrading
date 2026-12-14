@@ -303,16 +303,31 @@ async def connect_terminal(req: ConnectRequest):
         raise HTTPException(400, "account_number and password are required")
     login = int(req.account_number)
 
+    current_account = mt5.account_info()
+    if (
+        current_account is not None
+        and str(current_account.login) == str(login)
+        and (
+            not req.server
+            or str(current_account.server).casefold() == req.server.casefold()
+        )
+    ):
+        return {"ok": True, "account": current_account._asdict()}
+
     if mt5.login(login, password=req.password, server=req.server or ""):
         account = mt5.account_info()
         return {"ok": True, "account": account._asdict() if account else None}
+
+    login_error = mt5.last_error()
+    if mt5.terminal_info() is not None:
+        raise HTTPException(503, f"MT5 login failed: {login_error}")
 
     mt5.shutdown()
     kwargs = {"login": login, "password": req.password, "server": req.server or ""}
     if os.path.exists(MT5_PATH):
         kwargs["path"] = MT5_PATH
     if not mt5.initialize(**kwargs):
-        raise HTTPException(503, f"MT5 login failed: {mt5.last_error()}")
+        raise HTTPException(503, f"MT5 login failed: {login_error}; initialize={mt5.last_error()}")
     account = mt5.account_info()
     return {"ok": True, "account": account._asdict() if account else None}
 

@@ -184,6 +184,12 @@ async def connect(account_id: str, body: dict[str, Any]) -> dict[str, Any]:
     snapshot = session.account()
 
     symbol_map = creds.get("symbol_ids") or {}
+    if isinstance(symbol_map, str):
+        import json
+        try:
+            symbol_map = json.loads(symbol_map)
+        except json.JSONDecodeError:
+            symbol_map = {}
     if isinstance(symbol_map, dict):
         session.symbol_ids = {str(k).upper(): int(v) for k, v in symbol_map.items()}
 

@@ -40,6 +40,7 @@ interface Order {
   volume: number;
   order_type: string;
   status: string;
+  error: string | null;
   created_at: string;
 }
 
@@ -170,6 +171,7 @@ export default function TradingClient() {
   const [accessToken, setAccessToken] = useState("");
   const [bridgeUrl, setBridgeUrl] = useState("");
   const [bridgeToken, setBridgeToken] = useState("");
+  const [symbolIds, setSymbolIds] = useState("");
   const [env, setEnv] = useState("demo");
 
   // manual order form
@@ -233,10 +235,11 @@ export default function TradingClient() {
       credentials.server = server;
       credentials.password = password;
     } else if (platform === "ctrader") {
-      credentials.account_id = login;
+      credentials.ctid_trader_account_id = login;
       credentials.client_id = clientId;
       credentials.client_secret = clientSecret;
       credentials.access_token = accessToken;
+      if (symbolIds.trim()) credentials.symbol_ids = symbolIds.trim();
     } else if (platform === "ftmo") {
       credentials.account_number = login;
       credentials.password = password;
@@ -272,6 +275,7 @@ export default function TradingClient() {
       setAccessToken("");
       setBridgeUrl("");
       setBridgeToken("");
+      setSymbolIds("");
       flash(`${platform.toUpperCase()} account registered — click VERIFY to confirm its bridge session.`);
       load();
     } catch (err) {
@@ -370,7 +374,12 @@ export default function TradingClient() {
           manual: true,
         }),
       });
-      flash(`Order ${o.status.toUpperCase()} — ${orderSide} ${orderVol} ${orderSymbol}`);
+      const rejection = o.error?.trim();
+      flash(
+        o.status === "rejected" && rejection
+          ? `Order rejected: ${rejection.slice(0, 180)}`
+          : `Order ${o.status.toUpperCase()} — ${orderSide} ${orderVol} ${orderSymbol}`,
+      );
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Order failed");
@@ -602,6 +611,7 @@ export default function TradingClient() {
                 setAccessToken("");
                 setBridgeUrl("");
                 setBridgeToken("");
+                setSymbolIds("");
               }}
               className={inputCls}
             >
@@ -620,14 +630,16 @@ export default function TradingClient() {
             <label htmlFor="broker-account-id" className={labelCls}>
               {platform === "mt4" || platform === "mt5" || platform === "ftmo"
                 ? "Login / account number"
-                : "Account ID"}
+                : platform === "ctrader"
+                  ? "cTrader account ID (ctID)"
+                  : "Account ID"}
             </label>
             <input
               id="broker-account-id"
               value={login}
               onChange={(e) => setLogin(e.target.value)}
               required
-              placeholder={platform === "ftmo" ? "FTMO account login" : "Account identifier"}
+              placeholder={platform === "ftmo" ? "FTMO account login" : platform === "ctrader" ? "e.g. 12345678" : "Account identifier"}
               className={inputCls}
             />
           </div>
@@ -665,23 +677,35 @@ export default function TradingClient() {
                 value={accessToken}
                 onChange={(e) => setAccessToken(e.target.value)}
                 required
-                placeholder="Access token"
+                placeholder="OAuth access token"
                 className={inputCls}
               />
             </div>
           )}
           <>
               <div>
-                <label htmlFor="broker-bridge-url" className={labelCls}>{platform === "ftmo" ? "FTMO MT5 bridge URL" : "Bridge URL (optional)"}</label>
-                <input id="broker-bridge-url" value={bridgeUrl} onChange={(e) => setBridgeUrl(e.target.value)} placeholder="https://your-ftmo-mt5.example.com" required={platform === "ftmo"} className={inputCls} />
+                <label htmlFor="broker-bridge-url" className={labelCls}>{platform === "ftmo" ? "FTMO MT5 bridge URL" : platform === "ctrader" ? "cTrader bridge URL" : "Bridge URL (optional)"}</label>
+                <input id="broker-bridge-url" value={bridgeUrl} onChange={(e) => setBridgeUrl(e.target.value)} placeholder={platform === "ctrader" ? "https://your-ctrader.example.com" : "https://your-bridge.example.com"} required={platform === "ftmo" || platform === "ctrader"} className={inputCls} />
               </div>
               <div>
-                <label htmlFor="broker-bridge-token" className={labelCls}>{platform === "ftmo" ? "FTMO bridge token" : "Bridge token (optional)"}</label>
-                <input id="broker-bridge-token" type="password" autoComplete="new-password" value={bridgeToken} onChange={(e) => setBridgeToken(e.target.value)} required={platform === "ftmo"} className={inputCls} />
+                <label htmlFor="broker-bridge-token" className={labelCls}>{platform === "ftmo" ? "FTMO bridge token" : platform === "ctrader" ? "cTrader bridge token" : "Bridge token (optional)"}</label>
+                <input id="broker-bridge-token" type="password" autoComplete="new-password" value={bridgeToken} onChange={(e) => setBridgeToken(e.target.value)} required={platform === "ftmo" || platform === "ctrader"} className={inputCls} />
               </div>
           </>
+          {platform === "ctrader" && (
+            <div>
+              <label htmlFor="ctrader-symbol-map" className={labelCls}>Symbol ID map (optional JSON)</label>
+              <input
+                id="ctrader-symbol-map"
+                value={symbolIds}
+                onChange={(e) => setSymbolIds(e.target.value)}
+                placeholder={'{"EURUSD":1,"GBPUSD":2}'}
+                className={inputCls}
+              />
+            </div>
+          )}
           <div>
-            <label htmlFor="broker-environment" className={labelCls}>Environment</label>
+            <label htmlFor="broker-environment" className={labelCls}>{platform === "ctrader" ? "cTrader environment" : "Environment"}</label>
             <select id="broker-environment" value={env} onChange={(e) => setEnv(e.target.value)} className={inputCls}>
               <option value="demo">Demo</option>
               <option value="live">Live</option>
@@ -752,8 +776,8 @@ export default function TradingClient() {
         <div className="mb-2 text-[10px] uppercase tracking-widest text-bull">cTrader bridge setup</div>
         <ol className="list-decimal space-y-1 pl-4 text-[11px] text-nexus-muted">
           <li>Create a Spotware Open API app and copy its client ID and secret.</li>
-          <li>Authorize an account, generate an access token, and identify the cTrader account ID.</li>
-          <li>Run <code className="font-mono">integrations/ctrader/bridge.py</code>, set the bridge token, and enter the bridge URL above.</li>
+          <li>Authorize the cTrader account and obtain an OAuth access token, cTrader account ID (ctID), and environment.</li>
+          <li>Run <code className="font-mono">integrations/ctrader/bridge.py</code>, set <code className="font-mono">CTRADER_BRIDGE_TOKEN</code>, and enter the bridge URL/token above.</li>
           <li>For non-obvious symbols, provide a <code className="font-mono">symbol_ids</code> map such as <code className="font-mono">{"{\"EURUSD\": 1}"}</code>.</li>
         </ol>
       </div>
@@ -997,6 +1021,11 @@ export default function TradingClient() {
                   <td className="py-1.5 text-right">{o.volume}</td>
                   <td className={`py-1.5 text-right ${STATUS_COLOR[o.status] ?? ""}`}>
                     {o.status}
+                    {o.status === "rejected" && o.error && (
+                      <div className="mt-1 max-w-[260px] whitespace-normal break-words text-right text-[10px] leading-4 text-bear">
+                        {o.error}
+                      </div>
+                    )}
                   </td>
                   <td className="py-1.5 text-right">
                     {o.status === "filled" && (

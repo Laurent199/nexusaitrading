@@ -103,6 +103,7 @@ class OrderOut(BaseModel):
     volume: float
     order_type: str
     status: str
+    error: str | None = None
     broker_order_reference: str | None
     created_at: datetime
 
