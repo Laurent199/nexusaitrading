@@ -171,6 +171,7 @@ export default function TradingClient() {
   const [activeTab, setActiveTab] = useState<TradingTab>("trading");
   const [settingsAccountId, setSettingsAccountId] = useState("");
   const [autoTradingRunning, setAutoTradingRunning] = useState(false);
+  const [autoTradingAvailable, setAutoTradingAvailable] = useState(true);
 
   // connect form
   const [platform, setPlatform] = useState<BrokerPlatform>("mt5");
@@ -424,8 +425,10 @@ export default function TradingClient() {
     try {
       const status = await api<{ running: boolean }>("/trading/auto-trading/status");
       setAutoTradingRunning(status.running);
+      setAutoTradingAvailable(true);
     } catch (err) {
-      // Ignore errors for status check
+      // API endpoints not deployed yet - disable auto-trading buttons
+      setAutoTradingAvailable(false);
     }
   };
 
@@ -502,19 +505,29 @@ export default function TradingClient() {
           Trading
         </h1>
         <div className="flex items-center gap-2">
-          {autoTradingRunning ? (
-            <button
-              onClick={stopAutoTrading}
-              className="rounded border border-bear/50 px-3 py-1 text-xs font-semibold text-bear hover:bg-bear/10"
-            >
-              STOP AUTO-TRADING
-            </button>
+          {autoTradingAvailable ? (
+            autoTradingRunning ? (
+              <button
+                onClick={stopAutoTrading}
+                className="rounded border border-bear/50 px-3 py-1 text-xs font-semibold text-bear hover:bg-bear/10"
+              >
+                STOP AUTO-TRADING
+              </button>
+            ) : (
+              <button
+                onClick={startAutoTrading}
+                className="rounded border border-bull/50 px-3 py-1 text-xs font-semibold text-bull hover:bg-bull/10"
+              >
+                START AUTO-TRADING
+              </button>
+            )
           ) : (
             <button
-              onClick={startAutoTrading}
-              className="rounded border border-bull/50 px-3 py-1 text-xs font-semibold text-bull hover:bg-bull/10"
+              disabled
+              className="rounded border border-nexus-border px-3 py-1 text-xs font-semibold text-nexus-muted cursor-not-allowed"
+              title="Auto-trading API not deployed yet"
             >
-              START AUTO-TRADING
+              AUTO-TRADING (Coming Soon)
             </button>
           )}
           <button
