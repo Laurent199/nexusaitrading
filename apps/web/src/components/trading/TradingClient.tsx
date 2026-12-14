@@ -90,6 +90,10 @@ interface AccountSummary {
     wins: number;
     losses: number;
     win_rate: number | null;
+    gross_profit?: number;
+    gross_loss?: number;
+    win_profit_percent?: number | null;
+    loss_percent?: number | null;
     total_pnl: number;
     today_pnl: number;
   };
@@ -98,6 +102,10 @@ interface AccountSummary {
     wins: number;
     losses: number;
     win_rate: number | null;
+    gross_profit?: number;
+    gross_loss?: number;
+    win_profit_percent?: number | null;
+    loss_percent?: number | null;
     total_pnl: number;
   } | null;
   bridge_reachable: boolean;
@@ -564,6 +572,22 @@ export default function TradingClient() {
                         Win rate:{" "}
                         <span className="text-nexus-text">
                           {s.win_rate != null ? `${(s.win_rate * 100).toFixed(1)}%` : "—"}
+                        </span>
+                      </span>
+                      <span>
+                        Win P/L share:{" "}
+                        <span className="text-bull">
+                          {s.win_profit_percent != null
+                            ? `${s.win_profit_percent.toFixed(1)}% (${summary.account?.currency ?? ""} ${(s.gross_profit ?? 0).toFixed(2)})`
+                            : "—"}
+                        </span>
+                      </span>
+                      <span>
+                        Loss P/L share:{" "}
+                        <span className="text-bear">
+                          {s.loss_percent != null
+                            ? `${s.loss_percent.toFixed(1)}% (${summary.account?.currency ?? ""} -${(s.gross_loss ?? 0).toFixed(2)})`
+                            : "—"}
                         </span>
                       </span>
                       <span>

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_user, get_db
@@ -280,6 +280,16 @@ async def close_broker_position(
     return {"detail": "Position closed", "ticket": ticket}
 
 
+def realized_pnl_shares(gross_profit: float, gross_loss: float) -> tuple[float | None, float | None]:
+    total = gross_profit + gross_loss
+    if total <= 0:
+        return None, None
+    return (
+        round(gross_profit / total * 100.0, 1),
+        round(gross_loss / total * 100.0, 1),
+    )
+
+
 @router.get("/summary")
 async def account_summary(
     account_id: uuid.UUID | None = None,
@@ -295,8 +305,18 @@ async def account_summary(
         )
     account_id = account_row.id if account_row else None
 
-    stats = {"closed_trades": 0, "wins": 0, "losses": 0, "win_rate": None,
-             "total_pnl": 0.0, "today_pnl": 0.0}
+    stats = {
+        "closed_trades": 0,
+        "wins": 0,
+        "losses": 0,
+        "win_rate": None,
+        "gross_profit": 0.0,
+        "gross_loss": 0.0,
+        "win_profit_percent": None,
+        "loss_percent": None,
+        "total_pnl": 0.0,
+        "today_pnl": 0.0,
+    }
     if account_id:
         row = (
             await db.execute(
@@ -305,13 +325,24 @@ async def account_summary(
                     func.count().filter(Trade.profit_loss > 0),
                     func.count().filter(Trade.profit_loss < 0),
                     func.coalesce(func.sum(Trade.profit_loss), 0),
+                    func.coalesce(
+                        func.sum(case((Trade.profit_loss > 0, Trade.profit_loss), else_=0)),
+                        0,
+                    ),
+                    func.coalesce(
+                        func.sum(case((Trade.profit_loss < 0, -Trade.profit_loss), else_=0)),
+                        0,
+                    ),
                 )
                 .select_from(Trade)
                 .join(Order, Order.id == Trade.order_id)
                 .where(Order.account_id == account_id, Trade.profit_loss.is_not(None))
             )
         ).one()
-        closed, wins, losses, pnl = row
+        closed, wins, losses, pnl, gross_profit, gross_loss = row
+        gross_profit = float(gross_profit or 0)
+        gross_loss = float(gross_loss or 0)
+        win_profit_percent, loss_percent = realized_pnl_shares(gross_profit, gross_loss)
         day_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
         today_pnl = await db.scalar(
             select(func.coalesce(func.sum(Trade.profit_loss), 0))
@@ -324,6 +355,10 @@ async def account_summary(
             "wins": wins,
             "losses": losses,
             "win_rate": round(wins / closed, 4) if closed else None,
+            "gross_profit": round(gross_profit, 2),
+            "gross_loss": round(gross_loss, 2),
+            "win_profit_percent": win_profit_percent,
+            "loss_percent": loss_percent,
             "total_pnl": round(float(pnl), 2),
             "today_pnl": round(float(today_pnl or 0), 2),
         }
