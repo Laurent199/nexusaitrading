@@ -28,6 +28,36 @@ const PLATFORM_HINT: Record<BrokerPlatform, string> = {
   ftmo: "FTMO proprietary accounts connect through MetaTrader. Enter the FTMO account login, master password, and broker server.",
 };
 
+// Common retail brokers — picking one pre-fills the server field with the
+// typical live server name. Server names vary per account (the trailing
+// number especially), so the field stays editable and the hint tells the
+// user where to find the exact one.
+const BROKER_PRESETS: { label: string; broker: string; server: string }[] = [
+  { label: "HFM (HF Markets)", broker: "HFM", server: "HFMarketsGlobal-Live20" },
+  { label: "Exness", broker: "Exness", server: "Exness-MT5Real" },
+  { label: "IC Markets", broker: "IC Markets", server: "ICMarketsSC-MT5-2" },
+  { label: "XM", broker: "XM", server: "XMGlobal-MT5 2" },
+  { label: "Pepperstone", broker: "Pepperstone", server: "Pepperstone-MT5-Live01" },
+  { label: "FTMO", broker: "FTMO", server: "FTMO-Server3" },
+  { label: "FxPro", broker: "FxPro", server: "Fxpro.com-MT5-Live04" },
+  { label: "Admirals", broker: "Admirals", server: "AdmiralsGroup-MT5-Live" },
+  { label: "RoboForex", broker: "RoboForex", server: "RoboForex-MT5" },
+  { label: "Vantage", broker: "Vantage", server: "VantageInternational-Live" },
+  { label: "Fusion Markets", broker: "Fusion Markets", server: "FusionMarkets-Live" },
+  { label: "Eightcap", broker: "Eightcap", server: "Eightcap-Live" },
+];
+
+function friendlyProvisioningError(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower.includes("logged into account"))
+    return "The terminal logged into a different account number than expected — double-check the login you entered.";
+  if (lower.includes("login/server/password") || lower.includes("authoriz") || lower.includes("invalid"))
+    return "Login failed — the most common causes are a wrong master password (not the investor/read-only one) or an incorrect server name.";
+  if (lower.includes("timeout") || lower.includes("timed out") || lower.includes("healthy"))
+    return "The broker server did not respond in time — verify the server name exactly as it appears in your MT5 login window.";
+  return raw;
+}
+
 interface ExecSettings {
   account_id: string;
   enabled: boolean;
@@ -181,6 +211,7 @@ export default function TradingClient() {
   const [platform, setPlatform] = useState<BrokerPlatform>("mt5");
   const [hostingMode, setHostingMode] = useState<HostingMode>("hosted");
   const [broker, setBroker] = useState("");
+  const [brokerPreset, setBrokerPreset] = useState("");
   const [login, setLogin] = useState("");
   const [server, setServer] = useState("");
   const [password, setPassword] = useState("");
@@ -760,6 +791,29 @@ export default function TradingClient() {
               )}
             </div>
           )}
+          {(platform === "mt4" || platform === "mt5" || platform === "ftmo") && (
+            <div>
+              <label htmlFor="broker-preset" className={labelCls}>Quick setup — pick your broker</label>
+              <select
+                id="broker-preset"
+                value={brokerPreset}
+                onChange={(e) => {
+                  setBrokerPreset(e.target.value);
+                  const preset = BROKER_PRESETS.find((p) => p.label === e.target.value);
+                  if (preset) {
+                    setBroker(preset.broker);
+                    setServer(preset.server);
+                  }
+                }}
+                className={inputCls}
+              >
+                <option value="">Choose to auto-fill server…</option>
+                {BROKER_PRESETS.map((p) => (
+                  <option key={p.label} value={p.label}>{p.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label htmlFor="broker-name" className={labelCls}>Broker name</label>
             <input id="broker-name" value={broker} onChange={(e) => setBroker(e.target.value)} placeholder="Optional" className={inputCls} />
@@ -785,6 +839,11 @@ export default function TradingClient() {
             <div>
               <label htmlFor="broker-server" className={labelCls}>{platform === "ibkr" ? "Gateway / Server" : platform === "ftmo" ? "FTMO MetaTrader server" : "Broker server"}</label>
               <input id="broker-server" value={server} onChange={(e) => setServer(e.target.value)} required={platform !== "ibkr"} placeholder={platform === "ibkr" ? "127.0.0.1:7497" : "Broker server name"} className={inputCls} />
+              {platform !== "ibkr" && (
+                <p className="mt-1 text-[10px] text-nexus-muted">
+                  Must match exactly — find it in MT5 under File → Login to Trade Account (server dropdown) or in your broker&apos;s welcome email. Pre-filled values are the common ones but the trailing number often varies per account.
+                </p>
+              )}
             </div>
           )}
           {(platform === "mt4" || platform === "mt5" || platform === "ftmo" || platform === "ibkr") && (
@@ -999,8 +1058,14 @@ export default function TradingClient() {
                         }`}
                       >
                         {a.connection_status}
-                        {a.hosting_mode === "hosted" && (
-                          <span className="text-nexus-muted"> · cloud {a.provisioning_status}</span>
+                        {a.hosting_mode === "hosted" && a.provisioning_status === "ready" && (
+                          <span className="text-bull"> · cloud ready</span>
+                        )}
+                        {a.hosting_mode === "hosted" && a.provisioning_status !== "ready" && a.provisioning_status !== "error" && (
+                          <span className="animate-pulse text-amber"> · setting up cloud terminal…</span>
+                        )}
+                        {a.hosting_mode === "hosted" && a.provisioning_status === "error" && (
+                          <span className="text-bear"> · cloud setup failed</span>
                         )}
                       </span>
                       <button
@@ -1018,7 +1083,11 @@ export default function TradingClient() {
                     </span>
                   </div>
                   {a.provisioning_error && (
-                    <p className="mt-2 text-[11px] text-bear">Hosted provisioning error: {a.provisioning_error}</p>
+                    <div className="mt-2 rounded border border-bear/40 bg-bear/10 p-2">
+                      <p className="text-[11px] font-semibold text-bear">{friendlyProvisioningError(a.provisioning_error)}</p>
+                      <p className="mt-1 text-[10px] text-nexus-muted">Technical detail: {a.provisioning_error}</p>
+                      <p className="mt-1 text-[10px] text-nexus-muted">Fix the credential fields by removing and re-adding the account, or contact support if the problem persists.</p>
+                    </div>
                   )}
                   {s && (
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-nexus-border/50 pt-3">
