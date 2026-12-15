@@ -25,19 +25,29 @@ class MT5Adapter(BrokerInterface):
             return {"base_url": None, "token": None}
         return {"base_url": sess.get("base_url"), "token": sess.get("token")}
 
+    @classmethod
+    def clear_session(cls, account_id: str) -> None:
+        """Clear cached session for an account (use when agent restarts with new token)."""
+        cls._sessions.pop(str(account_id), None)
+
     async def connect(
         self, account_id: str, credentials: Mapping[str, str] | None = None
     ) -> dict[str, Any]:
         creds = dict(credentials or {})
         bridge_url = (creds.get("bridge_url") or "").strip() or None
         bridge_token = (creds.get("bridge_token") or "").strip() or None
-        if bridge_url:
+        
+        # Always update the session when connect is called with credentials
+        # This handles agent restarts with new tokens
+        if bridge_url or bridge_token:
             self._sessions[str(account_id)] = {
-                "base_url": bridge_url.rstrip("/"),
+                "base_url": bridge_url.rstrip("/") if bridge_url else None,
                 "token": bridge_token or "",
             }
-        else:
+        elif bridge_url is None and bridge_token is None:
+            # Only clear if explicitly set to None (not when omitted)
             self._sessions.pop(str(account_id), None)
+        
         endpoint = self._endpoint(account_id)
         if creds.get("account_number") and creds.get("password"):
             await mt5_bridge.connect_account(
