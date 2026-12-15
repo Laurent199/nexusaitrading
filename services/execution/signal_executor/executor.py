@@ -32,6 +32,9 @@ Env:
     EXECUTOR_NEWS_IMPACTS   comma-separated impact levels that trigger it (default "high")
     EXECUTOR_NEWS_FAIL_CLOSED skip entries when the calendar is unavailable (default true)
     EXECUTOR_NEWS_URL       calendar feed URL
+    EXECUTOR_SCALP_MODE     override prediction TP/SL with tight brackets (default false)
+    EXECUTOR_SCALP_TP_PIPS / EXECUTOR_SCALP_SL_PIPS  forex bracket distances (default 10/10)
+    EXECUTOR_SCALP_TP_PCT / EXECUTOR_SCALP_SL_PCT    non-forex bracket distances in % (default 0.1)
 """
 
 import asyncio
@@ -94,7 +97,7 @@ MIN_SAMPLES = int(os.environ.get("EXECUTOR_MIN_SAMPLES", "10"))
 MAX_CONSEC_LOSSES = int(os.environ.get("EXECUTOR_MAX_CONSEC_LOSSES", "3"))
 LOSS_COOLDOWN_MIN = int(os.environ.get("EXECUTOR_LOSS_COOLDOWN_MIN", "60"))
 CATEGORIES = tuple(
-    s.strip() for s in os.environ.get("EXECUTOR_CATEGORIES", "forex").split(",") if s.strip()
+    s.strip() for s in os.environ.get("EXECUTOR_CATEGORIES", "forex,metal,crypto").split(",") if s.strip()
 )
 # Risk scales from RISK_FLOOR x max risk (unproven) to full max risk once the
 # accuracy lower bound reaches 50% + RISK_FULL_EDGE.
@@ -102,6 +105,16 @@ RISK_FLOOR = float(os.environ.get("EXECUTOR_RISK_FLOOR", "0.25"))
 RISK_FULL_EDGE = float(os.environ.get("EXECUTOR_RISK_FULL_EDGE", "0.10"))
 LIVE_MAX_RISK_PERCENT = float(os.environ.get("EXECUTOR_LIVE_MAX_RISK_PERCENT", "0.5"))
 MAX_SPREAD_SL_RATIO = float(os.environ.get("EXECUTOR_MAX_SPREAD_SL_RATIO", "0.15"))
+# Scalping mode: replace the prediction's TP/SL with tight fixed brackets
+# around the live entry. Forex distances are in pips; other categories use
+# percentage of price (pip conventions differ too much across metals/indices/
+# crypto for a single pip size to be meaningful).
+SCALP_MODE = os.environ.get("EXECUTOR_SCALP_MODE", "false").lower() == "true"
+SCALP_TP_PIPS = float(os.environ.get("EXECUTOR_SCALP_TP_PIPS", "10"))
+SCALP_SL_PIPS = float(os.environ.get("EXECUTOR_SCALP_SL_PIPS", "10"))
+SCALP_TP_PCT = float(os.environ.get("EXECUTOR_SCALP_TP_PCT", "0.1"))
+SCALP_SL_PCT = float(os.environ.get("EXECUTOR_SCALP_SL_PCT", "0.1"))
+
 NEWS_BLACKOUT = os.environ.get("EXECUTOR_NEWS_BLACKOUT", "true").lower() == "true"
 NEWS_BEFORE_MIN = int(os.environ.get("EXECUTOR_NEWS_BEFORE_MIN", "30"))
 NEWS_AFTER_MIN = int(os.environ.get("EXECUTOR_NEWS_AFTER_MIN", "30"))
@@ -169,7 +182,7 @@ async def candidate_predictions(conn: asyncpg.Connection) -> list[dict]:
         """
           SELECT p.id, p.direction, p.entry_reference, p.stop_loss,
                p.take_profit, p.probability_up, p.probability_down,
-               p.timeframe, p.generated_at, i.symbol, m.status AS model_status
+               p.timeframe, p.generated_at, i.symbol, i.category, m.status AS model_status
         FROM predictions p
         JOIN instruments i ON i.id = p.instrument_id
         LEFT JOIN ai_models m ON m.id = p.model_id
@@ -378,6 +391,25 @@ def scaled_risk_percent(
     return max_risk_percent * (RISK_FLOOR + (1.0 - RISK_FLOOR) * edge)
 
 
+def scalp_distances(category: str, entry: float, symbol: str = "") -> tuple[float, float]:
+    """(tp_distance, sl_distance) for scalping mode. Forex in pips assuming a
+    5/3-digit broker (pip = 0.0001, or 0.01 for JPY pairs); other categories in
+    percent of price."""
+    cat = (category or "").lower()
+    if cat == "forex":
+        pip = 0.01 if "JPY" in symbol.upper() else 0.0001
+        return SCALP_TP_PIPS * pip, SCALP_SL_PIPS * pip
+    return entry * SCALP_TP_PCT / 100.0, entry * SCALP_SL_PCT / 100.0
+
+
+def scalp_brackets(direction: str, entry: float, category: str, symbol: str = "") -> tuple[float, float]:
+    """Tight TP/SL bracketed around the actual entry for scalping mode."""
+    tp_dist, sl_dist = scalp_distances(category, entry, symbol)
+    if direction == "BUY":
+        return entry - sl_dist, entry + tp_dist
+    return entry + sl_dist, entry - tp_dist
+
+
 def live_entry_gate(
     direction: str, stop: float, target: float, quote: dict | None
 ) -> tuple[float | None, str | None]:
@@ -580,6 +612,18 @@ async def execute_prediction(
         quote = await adapter.get_quote(account_id, symbol)
     except NotImplementedError:
         quote = None
+    if SCALP_MODE:
+        base = None
+        if quote:
+            try:
+                base = float(quote["ask"]) if pred["direction"] == "BUY" else float(quote["bid"])
+            except (KeyError, TypeError, ValueError):
+                base = None
+        if base is None or base <= 0:
+            base = float(pred["entry_reference"])
+        scalp_sl, scalp_tp = scalp_brackets(pred["direction"], base, pred.get("category"), symbol)
+        pred = {**pred, "stop_loss": scalp_sl, "take_profit": scalp_tp}
+
     entry, reason = live_entry_gate(
         pred["direction"], float(pred["stop_loss"]), float(pred["take_profit"]), quote
     )
