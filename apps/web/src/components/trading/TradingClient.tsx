@@ -192,6 +192,12 @@ export default function TradingClient() {
   const [symbolIds, setSymbolIds] = useState("");
   const [env, setEnv] = useState("demo");
 
+  // Fleet slots cost real infrastructure: hosted mode is live-only.
+  useEffect(() => {
+    if (env !== "live" && hostingMode === "hosted") setHostingMode("self-hosted");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [env]);
+
   // manual order form
   const [orderAccount, setOrderAccount] = useState("");
   const [orderSymbol, setOrderSymbol] = useState("");
@@ -742,9 +748,16 @@ export default function TradingClient() {
                 onChange={(event) => setHostingMode(event.target.value as HostingMode)}
                 className={inputCls}
               >
-                <option value="hosted">NEXUS Cloud VPS — no local MT5</option>
+                <option value="hosted" disabled={env !== "live"}>
+                  NEXUS Cloud VPS — no local MT5{env !== "live" ? " (live accounts only)" : ""}
+                </option>
                 <option value="self-hosted">My own PC/VPS agent</option>
               </select>
+              {env !== "live" && (
+                <p className="mt-1 text-[10px] text-nexus-muted">
+                  Cloud VPS hosting is reserved for live trading accounts — demo accounts use the free self-hosted agent.
+                </p>
+              )}
             </div>
           )}
           <div>
@@ -850,7 +863,7 @@ export default function TradingClient() {
         </p>
         {isMt5Family && hostingMode === "hosted" && (
           <p className="mt-2 rounded border border-amber/40 bg-amber/10 p-2 text-[11px] text-amber">
-            Hosted mode authorizes NEXUS to store these encrypted broker credentials and use them to log into a dedicated MT5 terminal on the managed VPS fleet. Use the master/trading password, start with demo, and confirm your broker or prop firm allows hosted automation.
+            Hosted mode authorizes NEXUS to store these encrypted broker credentials and use them to log into a dedicated MT5 terminal on the managed VPS fleet. Use the master/trading password, and confirm your broker or prop firm allows hosted automation.
           </p>
         )}
         {platform === "ftmo" && (

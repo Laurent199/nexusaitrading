@@ -33,6 +33,14 @@ async def connect_account(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    # Hosted fleet slots cost real infrastructure per account: live trading
+    # environments only. Demo users must run the self-hosted agent instead.
+    if body.hosting_mode == "hosted" and body.environment != "live":
+        raise HTTPException(
+            422,
+            "NEXUS Cloud VPS is available for live trading accounts only — "
+            "for demo accounts, use the self-hosted agent on your own PC/VPS",
+        )
     try:
         encrypted_credentials = encrypt_credentials(body.credentials)
     except RuntimeError as exc:
