@@ -62,6 +62,8 @@ async def connect_account(
         broker_name=body.broker_name,
         account_reference=body.account_reference,
         environment=body.environment,
+        hosting_mode=body.hosting_mode,
+        provisioning_status="requested" if body.hosting_mode == "hosted" else "not_requested",
         broker_credentials_encrypted=encrypted_credentials,
         connection_status="pending",
     )

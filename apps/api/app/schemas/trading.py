@@ -9,6 +9,7 @@ class AccountConnect(BaseModel):
     broker_name: str | None = None
     account_reference: str | None = None
     environment: str = "demo"  # demo | live
+    hosting_mode: str = "self-hosted"  # self-hosted | hosted
     credentials: dict[str, str] = Field(default_factory=dict, max_length=12)
 
     @field_validator("platform")
@@ -30,12 +31,36 @@ class AccountConnect(BaseModel):
             raise ValueError("Unsupported platform. Choose MT4, MT5, FTMO, cTrader, IBKR or OANDA.")
         return aliases[normalized]
 
+    @field_validator("hosting_mode")
+    @classmethod
+    def validate_hosting_mode(cls, value: str) -> str:
+        normalized = value.strip().lower().replace("_", "-")
+        if normalized not in {"self-hosted", "hosted"}:
+            raise ValueError("hosting_mode must be self-hosted or hosted")
+        return normalized
+
     @field_validator("credentials")
     @classmethod
     def validate_credentials(cls, value: dict[str, str]) -> dict[str, str]:
         if any(len(item) > 4096 for item in value.values()):
             raise ValueError("Credential values must be 4096 characters or fewer")
         return {key: item for key, item in value.items() if key and item}
+
+    @model_validator(mode="after")
+    def validate_hosted_mt5_credentials(self):
+        if self.hosting_mode == "hosted":
+            if self.platform not in {"mt5", "ftmo"}:
+                raise ValueError("Hosted VPS execution is currently available only for MT5/FTMO accounts")
+            missing = [
+                key
+                for key in ("account_number", "password", "server")
+                if not self.credentials.get(key)
+            ]
+            if missing:
+                raise ValueError(
+                    "Hosted MT5 execution requires account_number, password and server credentials"
+                )
+        return self
 
 
 class BridgeEndpointUpdate(BaseModel):
@@ -50,6 +75,9 @@ class AccountOut(BaseModel):
     account_reference: str | None
     environment: str
     connection_status: str
+    hosting_mode: str = "self-hosted"
+    provisioning_status: str = "not_requested"
+    provisioning_error: str | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}

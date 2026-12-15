@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     mt5_bridge_token: str = "change-me"
     broker_bridges: str = "{}"
     broker_credentials_encryption_key: str = ""
+    hosted_mt5_provisioning_token: str = ""
     external_feed_provider: str = "none"
     external_feed_api_key: str = ""
     twelve_data_api_key: str = ""

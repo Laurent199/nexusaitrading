@@ -20,6 +20,10 @@ class TradingAccount(TimestampMixin, Base):
     broker_credentials_encrypted: Mapped[str | None] = mapped_column(Text)
     environment: Mapped[str] = mapped_column(String(20), default="demo")
     connection_status: Mapped[str] = mapped_column(String(20), default="disconnected")
+    hosting_mode: Mapped[str] = mapped_column(String(20), default="self-hosted")
+    provisioning_status: Mapped[str] = mapped_column(String(20), default="not_requested")
+    provisioning_error: Mapped[str | None] = mapped_column(Text)
+    provisioned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_ea_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ea_info: Mapped[dict | None] = mapped_column(JSONB)
 

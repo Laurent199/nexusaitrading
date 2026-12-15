@@ -7,6 +7,7 @@ from app.api.v1 import (
     assistant,
     auth,
     billing,
+    hosted_mt5,
     integrations,
     markets,
     signal_webhook,
@@ -26,5 +27,6 @@ api_router.include_router(trading.router, prefix="/trading", tags=["trading"])
 api_router.include_router(signal_webhook.router, prefix="/trading", tags=["signals-webhook"])
 api_router.include_router(accounts.router, prefix="/accounts", tags=["accounts"])
 api_router.include_router(admin.router, prefix="/admin", tags=["admin"])
+api_router.include_router(hosted_mt5.router, prefix="/internal/hosted-mt5", tags=["internal-hosted-mt5"])
 api_router.include_router(billing.router, prefix="/billing", tags=["billing"])
 api_router.include_router(integrations.router, tags=["integrations"])
