@@ -114,6 +114,15 @@ async def get_webhook_token(
 
 @router.post("/signal-webhook/{token}")
 async def execute_signal(token: str, body: SignalIn, db: AsyncSession = Depends(get_db)):
+    try:
+        return await _execute_signal(token, body, db)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - surface diagnosis instead of bare 500
+        raise HTTPException(500, f"signal execution error: {type(exc).__name__}: {exc}") from exc
+
+
+async def _execute_signal(token: str, body: SignalIn, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(TradingAccount).where(TradingAccount.webhook_token == token))
     account = result.scalar_one_or_none()
     if account is None:
