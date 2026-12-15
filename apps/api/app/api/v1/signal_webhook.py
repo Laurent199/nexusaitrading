@@ -232,8 +232,9 @@ async def _execute_signal(token: str, body: SignalIn, db: AsyncSession = Depends
         if entry is None:
             raise HTTPException(503, "live quote unavailable")
 
-        eff_risk = effective_max_risk(max_risk, account.environment)
-        volume = await position_size(adapter, symbol_db, entry, float(sl), eff_risk, equity)
+        # user-directed signals are governed by the account's own max_risk_percent setting;
+        # the LIVE_MAX_RISK_PERCENT hard cap applies to autonomous AI execution only
+        volume = await position_size(adapter, symbol_db, entry, float(sl), max_risk, equity)
         if not volume:
             raise HTTPException(422, "minimum broker lot would exceed configured risk - trade refused")
 
