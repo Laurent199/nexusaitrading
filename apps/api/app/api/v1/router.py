@@ -9,6 +9,7 @@ from app.api.v1 import (
     billing,
     integrations,
     markets,
+    signal_webhook,
     signals,
     trading,
     users,
@@ -22,6 +23,7 @@ api_router.include_router(signals.router, prefix="/signals", tags=["signals"])
 api_router.include_router(analysis.router, prefix="/analysis", tags=["analysis"])
 api_router.include_router(assistant.router, prefix="/assistant", tags=["assistant"])
 api_router.include_router(trading.router, prefix="/trading", tags=["trading"])
+api_router.include_router(signal_webhook.router, prefix="/trading", tags=["signals-webhook"])
 api_router.include_router(accounts.router, prefix="/accounts", tags=["accounts"])
 api_router.include_router(admin.router, prefix="/admin", tags=["admin"])
 api_router.include_router(billing.router, prefix="/billing", tags=["billing"])

@@ -16,6 +16,7 @@ class TradingAccount(TimestampMixin, Base):
     platform: Mapped[str] = mapped_column(String(24))
     broker_name: Mapped[str | None] = mapped_column(String(100))
     account_reference: Mapped[str | None] = mapped_column(String(100))
+    webhook_token: Mapped[str | None] = mapped_column(String(128), unique=True)
     broker_credentials_encrypted: Mapped[str | None] = mapped_column(Text)
     environment: Mapped[str] = mapped_column(String(20), default="demo")
     connection_status: Mapped[str] = mapped_column(String(20), default="disconnected")
