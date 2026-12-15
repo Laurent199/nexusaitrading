@@ -44,6 +44,11 @@ interface Props {
   livePrice?: number | null;
   /** dashed horizontal line (e.g. AI target / current price) */
   levelLine?: { price: number; color: string; title: string; style?: LineStyle } | null;
+  /** multiple labeled horizontal lines (entry / stop / target zones) */
+  priceLines?: { price: number; color: string; title: string; style?: LineStyle }[];
+  /** projected path drawn into the future — the "where we expect it to go" arrow */
+  forecastPath?: { time: number; value: number }[] | null;
+  forecastColor?: string;
   emas?: number[];
   bollinger?: boolean;
   srZones?: boolean;
@@ -89,6 +94,9 @@ export default function ProCandleChart({
   bollinger: showBB = false,
   srZones = false,
   markers = EMPTY_MARKERS,
+  priceLines,
+  forecastPath,
+  forecastColor = "#22d3ee",
   onMarkerClick,
   emptyText = "No candle data for this market/timeframe yet",
 }: Props) {
@@ -100,6 +108,8 @@ export default function ProCandleChart({
   const bbRefs = useRef<{ up?: ISeriesApi<"Line">; mid?: ISeriesApi<"Line">; low?: ISeriesApi<"Line"> }>({});
   const srPrimRef = useRef<SRZonesPrimitive | null>(null);
   const priceLineRef = useRef<IPriceLine | null>(null);
+  const priceLinesRef = useRef<IPriceLine[]>([]);
+  const forecastRef = useRef<ISeriesApi<"Line"> | null>(null);
   const [legend, setLegend] = useState<LegendState | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
   const [markerPos, setMarkerPos] = useState<{ id: string; x: number; y: number; dir: string; conf: number | null }[]>([]);
@@ -204,6 +214,15 @@ export default function ProCandleChart({
     const bbLow = chart.addSeries(LineSeries, lineOptions(WARN, 1, LineStyle.Dotted));
     for (const s of [bbUp, bbMid, bbLow]) s.applyOptions({ visible: false });
     bbRefs.current = { up: bbUp, mid: bbMid, low: bbLow };
+
+    const forecast = chart.addSeries(LineSeries, {
+      ...lineOptions("#22d3ee", 2, LineStyle.Dashed),
+      crosshairMarkerVisible: false,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    forecast.applyOptions({ visible: false });
+    forecastRef.current = forecast;
 
     const sr = new SRZonesPrimitive();
     srPrimRef.current = sr;
@@ -334,6 +353,43 @@ export default function ProCandleChart({
       });
     }
   }, [levelLine]);
+
+  // ---------- multiple labeled price lines ----------
+  useEffect(() => {
+    const series = candleRef.current;
+    if (!series) return;
+    for (const pl of priceLinesRef.current) series.removePriceLine(pl);
+    priceLinesRef.current = [];
+    for (const l of priceLines ?? []) {
+      priceLinesRef.current.push(
+        series.createPriceLine({
+          price: l.price,
+          color: l.color,
+          lineWidth: 1,
+          lineStyle: l.style ?? LineStyle.Solid,
+          axisLabelVisible: true,
+          title: l.title,
+        }),
+      );
+    }
+  }, [priceLines]);
+
+  // ---------- forecast path ----------
+  useEffect(() => {
+    const series = forecastRef.current;
+    if (!series) return;
+    if (!forecastPath || forecastPath.length < 2) {
+      series.applyOptions({ visible: false });
+      series.setData([]);
+      return;
+    }
+    series.applyOptions({ visible: true, color: forecastColor });
+    series.setData(
+      forecastPath.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value })),
+    );
+    // zoom out once so the projection into the future is visible alongside price
+    chartRef.current?.timeScale().fitContent();
+  }, [forecastPath, forecastColor]);
 
   // ---------- live price tick ----------
   useEffect(() => {

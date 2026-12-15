@@ -76,6 +76,75 @@ function rsiZone(rsi: number | null): { label: string; tone: "bull" | "bear" | "
   return { label: "Neutral", tone: "muted" };
 }
 
+const TF_SECONDS: Record<string, number> = {
+  M1: 60, M5: 300, M15: 900, M30: 1800, H1: 3600, H4: 14400, D1: 86400,
+};
+
+interface PlainBullet {
+  text: string;
+  tone: "bull" | "bear" | "warn" | "muted";
+}
+
+function plainEnglish(opts: {
+  direction: string;
+  close: number | null;
+  ema20: number | null;
+  ema50: number | null;
+  rsi: number | null;
+  macdHist: number | null;
+  bbPos: number | null;
+}): { headline: string; sub: string; bullets: PlainBullet[]; tone: "bull" | "bear" | "warn" } {
+  const { direction, close, ema50, rsi, macdHist, bbPos } = opts;
+  const bullets: PlainBullet[] = [];
+
+  if (close != null && ema50 != null) {
+    bullets.push(
+      close > ema50
+        ? { text: "Price is ABOVE the trend line — buyers are in control right now", tone: "bull" }
+        : { text: "Price is BELOW the trend line — sellers are in control right now", tone: "bear" },
+    );
+  }
+  if (rsi != null) {
+    if (rsi >= 70) bullets.push({ text: `Market is OVERHEATED (RSI ${rsi.toFixed(0)}) — like a stretched rubber band, it may snap back down`, tone: "bear" });
+    else if (rsi <= 30) bullets.push({ text: `Market is OVERSOLD (RSI ${rsi.toFixed(0)}) — beaten down hard, a bounce upward is possible`, tone: "bull" });
+    else bullets.push({ text: `Market temperature is normal (RSI ${rsi.toFixed(0)}) — no extreme in either direction`, tone: "muted" });
+  }
+  if (macdHist != null) {
+    bullets.push(
+      macdHist > 0
+        ? { text: "Momentum is pushing UP — the wind is at the buyers' backs", tone: "bull" }
+        : { text: "Momentum is pushing DOWN — the wind is at the sellers' backs", tone: "bear" },
+    );
+  }
+  if (bbPos != null) {
+    if (bbPos > 0.9) bullets.push({ text: "Price is at the very TOP of its normal range — a pullback is common from here", tone: "warn" });
+    else if (bbPos < 0.1) bullets.push({ text: "Price is at the very BOTTOM of its normal range — a bounce is common from here", tone: "warn" });
+  }
+
+  if (direction === "BUY") {
+    return {
+      headline: "The market looks like it wants to go UP",
+      sub: "The system would look for places to BUY — profit if price rises",
+      bullets,
+      tone: "bull",
+    };
+  }
+  if (direction === "SELL") {
+    return {
+      headline: "The market looks like it wants to go DOWN",
+      sub: "The system would look for places to SELL — profit if price falls",
+      bullets,
+      tone: "bear",
+    };
+  }
+  return {
+    headline: "No clear direction right now",
+    sub: "The market is undecided — sitting out is a position too",
+    bullets,
+    tone: "warn",
+  };
+}
+
 export default function AnalysisClient() {
   const params = useSearchParams();
   const [symbol, setSymbol] = useState(params.get("symbol") ?? "EUR/USD");
@@ -181,6 +250,23 @@ export default function AnalysisClient() {
     return { label: "Mixed / transitioning", tone: "warn" as const };
   }, [close, ema20, ema50]);
 
+  const verdict = useMemo(
+    () => plainEnglish({ direction, close, ema20, ema50, rsi, macdHist, bbPos }),
+    [direction, close, ema20, ema50, rsi, macdHist, bbPos],
+  );
+
+  // labeled horizontal lines: entry / danger / target in caveman language
+  const zoneLines = useMemo(() => {
+    if (!sig || direction === "WAIT" || entry == null) return [];
+    const isBuy = direction === "BUY";
+    const lines: { price: number; color: string; title: string }[] = [
+      { price: entry, color: "#818cf8", title: isBuy ? "BUY HERE" : "SELL HERE" },
+    ];
+    if (sl != null) lines.push({ price: sl, color: "#f87171", title: "DANGER LINE — wrong if hit" });
+    if (tp != null) lines.push({ price: tp, color: "#34d399", title: "TARGET — where we expect it" });
+    return lines;
+  }, [sig, direction, entry, sl, tp]);
+
   const chartOhlc = useMemo<Ohlc[]>(
     () =>
       candles.map((c) => ({
@@ -193,6 +279,24 @@ export default function AnalysisClient() {
       })),
     [candles],
   );
+
+  // projected path: straight dashed line from the last close toward the target,
+  // extended ~25 candles into the future so it reads as an arrow of intent
+  const forecastPath = useMemo(() => {
+    if (!sig || direction === "WAIT" || tp == null || chartOhlc.length === 0) return null;
+    const step = TF_SECONDS[timeframe] ?? 300;
+    const last = chartOhlc[chartOhlc.length - 1];
+    const pts: { time: number; value: number }[] = [];
+    const n = 25;
+    for (let i = 0; i <= n; i++) {
+      pts.push({
+        time: last.time + i * step,
+        value: last.close + ((tp - last.close) * i) / n,
+      });
+    }
+    return pts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig, direction, tp, chartOhlc, timeframe]);
 
   const candleIndexAt = (unix: number) => {
     let idx = -1;
@@ -404,6 +508,80 @@ export default function AnalysisClient() {
             </div>
           </div>
 
+          {/* Plain-English verdict */}
+          <div
+            className={`rounded border p-4 ${
+              verdict.tone === "bull"
+                ? "border-bull/40 bg-bull/5"
+                : verdict.tone === "bear"
+                  ? "border-bear/40 bg-bear/5"
+                  : "border-warn/40 bg-warn/5"
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-4">
+              <div
+                className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 text-3xl font-bold ${
+                  verdict.tone === "bull"
+                    ? "border-bull text-bull"
+                    : verdict.tone === "bear"
+                      ? "border-bear text-bear"
+                      : "border-warn text-warn"
+                }`}
+                style={{
+                  boxShadow: `0 0 24px ${
+                    verdict.tone === "bull" ? "#34d39955" : verdict.tone === "bear" ? "#f8717155" : "#fbbf2455"
+                  }`,
+                }}
+              >
+                {verdict.tone === "bull" ? "▲" : verdict.tone === "bear" ? "▼" : "■"}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-lg font-bold text-nexus-text">{verdict.headline}</div>
+                <div className="text-xs text-nexus-muted">{verdict.sub}</div>
+              </div>
+            </div>
+            <ul className="mt-3 space-y-1.5 border-t border-nexus-border/40 pt-3">
+              {verdict.bullets.map((b, i) => (
+                <li key={i} className="flex items-start gap-2 text-xs">
+                  <span
+                    className={`mt-0.5 inline-block h-2 w-2 shrink-0 rounded-full ${
+                      b.tone === "bull"
+                        ? "bg-bull"
+                        : b.tone === "bear"
+                          ? "bg-bear"
+                          : b.tone === "warn"
+                            ? "bg-warn"
+                            : "bg-nexus-muted"
+                    }`}
+                  />
+                  <span className="text-nexus-text">{b.text}</span>
+                </li>
+              ))}
+            </ul>
+            {sig && direction !== "WAIT" && entry != null && sl != null && tp != null && (
+              <div className="mt-3 grid gap-2 border-t border-nexus-border/40 pt-3 text-xs sm:grid-cols-3">
+                <div className="rounded border border-indigo-400/40 bg-indigo-500/10 p-2">
+                  <div className="font-semibold text-indigo-300">
+                    {direction === "BUY" ? "BUY HERE" : "SELL HERE"} — {fmt(entry, digits)}
+                  </div>
+                  <div className="mt-0.5 text-nexus-muted">This is where the trade starts.</div>
+                </div>
+                <div className="rounded border border-bear/40 bg-bear/10 p-2">
+                  <div className="font-semibold text-bear">DANGER LINE — {fmt(sl, digits)}</div>
+                  <div className="mt-0.5 text-nexus-muted">
+                    If price reaches here, the idea was wrong — the trade closes and the loss stays small.
+                  </div>
+                </div>
+                <div className="rounded border border-bull/40 bg-bull/10 p-2">
+                  <div className="font-semibold text-bull">TARGET — {fmt(tp, digits)}</div>
+                  <div className="mt-0.5 text-nexus-muted">
+                    This is where we expect the market to go. The dashed line on the chart shows the path.
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Chart */}
           <div>
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
@@ -458,6 +636,9 @@ export default function AnalysisClient() {
               bollinger={showBB}
               srZones={showSR}
               markers={markers}
+              priceLines={zoneLines}
+              forecastPath={forecastPath}
+              forecastColor={direction === "BUY" ? "#34d399" : "#f87171"}
               onMarkerClick={(id) => setSelectedId(id)}
             />
           </div>
