@@ -885,10 +885,10 @@ export default function TradingClient() {
           </div>
         </div>
         <ol className="list-decimal space-y-1 pl-4 text-[11px] text-nexus-muted">
-          <li><strong>Option 1 (Recommended - No Programming):</strong> Click "Download Launcher" to get the MT5 Agent Launcher.</li>
+          <li><strong>Option 1 (Recommended - No Programming):</strong> Click &quot;Download Launcher&quot; to get the MT5 Agent Launcher.</li>
           <li>Extract the downloaded files and double-click <code className="font-mono">launcher.bat</code>.</li>
           <li>A simple window will open - enter your NEXUS email/password and MT5 credentials.</li>
-          <li>Click "Start Agent" - it will automatically connect your MT5 account to NEXUS.</li>
+          <li>Click &quot;Start Agent&quot; - it will automatically connect your MT5 account to NEXUS.</li>
           <li>Keep the launcher window open while trading. No command line needed!</li>
         </ol>
         <div className="mt-3 pt-3 border-t border-bull/20">

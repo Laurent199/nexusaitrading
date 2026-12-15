@@ -36,6 +36,8 @@ git push origin main
 | `MT5_BRIDGE_URL` | `https://bridge.nexusautotrading.online` (after step 4) |
 | `MT5_BRIDGE_TOKEN` | same token as `integrations/mt5/python_bridge/.env` |
 | `BROKER_CREDENTIALS_ENCRYPTION_KEY` | generate a stable Fernet key; keep it separate from `API_SECRET_KEY` |
+| `HOSTED_MT5_PROVISIONING_TOKEN` | required only for hosted MT5 fleet provisioning; generate a long random token |
+| `HOSTED_MT5_NODES` | stable hosted fleet node IDs, e.g. `eu-1` or `eu-1,eu-2`; default `node-1` |
 | `BROKER_BRIDGES` | JSON map of normalized non-MT5 bridge URLs/tokens; omit until configured |
 | `TWELVE_DATA_API_KEY` | your Twelve Data key |
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` / `GROQ_API_KEY` / `DEEPSEEK_API_KEY` | whichever LLM provider you use (assistant) |
@@ -106,4 +108,5 @@ Then open `https://www.nexusautotrading.online` → Install App button appears
   "AI assistant is not configured".
 - `apps/api/.env` stays local-only for the services running on this PC.
 - Before enabling account credentials, apply `apps/api/migrations/003_broker_credentials.sql`.
+- For managed multi-user MT5 execution without user-run terminals, apply `apps/api/migrations/014_hosted_mt5.sql` and follow `docs/HOSTED_MT5_VPS.md`.
 - Additional brokers use the normalized bridge contract in `docs/broker_bridges.md`; each bridge must be deployed and configured before its platform can connect or trade.

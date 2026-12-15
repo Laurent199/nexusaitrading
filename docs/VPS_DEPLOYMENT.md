@@ -4,6 +4,10 @@ The local pipeline only runs while your PC is on. This guide moves the
 always-on components to a Windows VPS so trading, protection, and
 journaling survive reboots, sleep, and power cuts.
 
+> This is the original **single-operator/single-account** VPS guide. For the
+> managed multi-user model where customers do not run MT5 locally, use
+> `docs/HOSTED_MT5_VPS.md` instead.
+
 ## What runs where
 
 | Component | Machine | Why |
@@ -88,14 +92,16 @@ The watchdog only protects against process crashes. To survive VPS reboots,
 register two startup tasks (run once, as Administrator):
 
 ```powershell
-# MT5 terminal first, so the bridge can attach
-schtasks /create /tn "Nexus-MT5" /tr "C:\Program Files\HFM MT5\terminal64.exe" /sc onstart /ru SYSTEM /rl highest
+# MT5 terminal first, so the bridge can attach. Use the interactive user —
+# not SYSTEM/session 0 — because terminal64.exe is a GUI application.
+schtasks /create /tn "Nexus-MT5" /tr "C:\Program Files\HFM MT5\terminal64.exe" /sc onlogon /ru "$env:USERNAME" /rl limited
 
 # then the pipeline watchdog (delay gives MT5 time to open)
-schtasks /create /tn "Nexus-Watchdog" /tr "python D:\Nexus\scripts\watchdog.py" /sc onstart /ru SYSTEM /rl highest
+schtasks /create /tn "Nexus-Watchdog" /tr "python D:\Nexus\scripts\watchdog.py" /sc onlogon /ru "$env:USERNAME" /rl limited
 ```
 
-(Adjust the MT5 install path.) For the bridge/agent, the cleanest pattern
+(Adjust the MT5 install path.) These tasks start at interactive logon, so the
+VPS must log in the trading user after reboot. For the bridge/agent, the cleanest pattern
 is adding them to the watchdog's `SERVICES` list so they are supervised
 like everything else — do this before moving to the VPS.
 

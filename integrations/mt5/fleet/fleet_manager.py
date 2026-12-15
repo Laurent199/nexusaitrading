@@ -34,6 +34,7 @@ log = logging.getLogger("nexus-mt5-fleet")
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "api_base": "https://api.nexusautotrading.online/api/v1",
+    "node_id": "node-1",
     "provisioning_token": "",
     "public_base_url": "https://mt5fleet.nexusautotrading.online",
     "fleet_dir": r"D:\NexusFleet",
@@ -46,6 +47,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_instances": 20,
     "poll_seconds": 20,
     "startup_timeout_seconds": 90,
+    "error_backoff_seconds": 300,
 }
 
 RUNNER = '''import os
@@ -82,8 +84,14 @@ def load_config() -> dict[str, Any]:
     )
     if not cfg["provisioning_token"]:
         raise RuntimeError("Set provisioning_token in fleet_config.json or HOSTED_MT5_PROVISIONING_TOKEN")
+    if len(str(cfg["provisioning_token"])) < 32:
+        raise RuntimeError("provisioning_token must be at least 32 characters; use a random 32-byte hex token")
     cfg["api_base"] = cfg["api_base"].rstrip("/")
     cfg["public_base_url"] = cfg["public_base_url"].rstrip("/")
+    for key in ("api_base", "public_base_url"):
+        value = str(cfg[key])
+        if value.startswith("http://") and not any(host in value for host in ("127.0.0.1", "localhost")):
+            raise RuntimeError(f"{key} must use HTTPS outside local development")
     cfg["fleet_dir"] = str(Path(cfg["fleet_dir"]))
     cfg["state_file"] = str(Path(cfg["fleet_dir"]) / "fleet_state.json")
     return cfg
@@ -100,6 +108,8 @@ class Fleet:
         self.fleet_dir.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.state = self._load_state()
+        self._reported_signatures: dict[str, str] = {}
+        self._error_backoff: dict[str, tuple[float, str]] = {}
         self.http = httpx.Client(timeout=25)
 
     def _load_state(self) -> dict[str, Any]:
@@ -126,6 +136,7 @@ class Fleet:
     def fetch_desired(self) -> list[dict[str, Any]]:
         resp = self.http.get(
             f"{self.cfg['api_base']}/internal/hosted-mt5/accounts",
+            params={"node_id": self.cfg.get("node_id", "node-1")},
             headers=self._headers(),
         )
         resp.raise_for_status()
@@ -134,12 +145,16 @@ class Fleet:
     def post_assignments(self, assignments: list[dict[str, Any]]) -> None:
         if not assignments:
             return
-        resp = self.http.post(
-            f"{self.cfg['api_base']}/internal/hosted-mt5/assignments",
-            headers=self._headers(),
-            json={"assignments": assignments},
-        )
-        resp.raise_for_status()
+        node_id = str(self.cfg.get("node_id", "node-1"))
+        for item in assignments:
+            item.setdefault("node_id", node_id)
+        for offset in range(0, len(assignments), 100):
+            resp = self.http.post(
+                f"{self.cfg['api_base']}/internal/hosted-mt5/assignments",
+                headers=self._headers(),
+                json={"assignments": assignments[offset:offset + 100]},
+            )
+            resp.raise_for_status()
 
     def slot_dir(self, slot: int) -> Path:
         return self.fleet_dir / "instances" / f"slot-{slot:03d}"
@@ -231,20 +246,41 @@ class Fleet:
             "MT5_PASSWORD": str(account.get("password") or ""),
             "MT5_SERVER": str(account.get("server") or ""),
             "MT5_PATH": str(self.terminal_exe(slot)),
+            "MT5_PORTABLE": "true",
+            "MT5_INIT_TIMEOUT_MS": str(int(self.cfg["startup_timeout_seconds"]) * 1000),
         })
         log_dir = self.fleet_dir / "logs"
         log_dir.mkdir(exist_ok=True)
         stdout = open(log_dir / f"slot-{slot:03d}-bridge.log", "a", encoding="utf-8")
         stderr = open(log_dir / f"slot-{slot:03d}-bridge.err.log", "a", encoding="utf-8")
         log.info("Starting MT5 bridge for slot %s on 127.0.0.1:%s", slot, port)
-        subprocess.Popen(
-            [str(self.cfg["python_executable"]), "-u", str(self.runner_py(slot))],
-            cwd=str(self.slot_dir(slot)),
-            env=env,
-            stdout=stdout,
-            stderr=stderr,
-            creationflags=self._creationflags(),
-        )
+        try:
+            subprocess.Popen(
+                [str(self.cfg["python_executable"]), "-u", str(self.runner_py(slot))],
+                cwd=str(self.slot_dir(slot)),
+                env=env,
+                stdout=stdout,
+                stderr=stderr,
+                creationflags=self._creationflags(),
+            )
+        finally:
+            stdout.close()
+            stderr.close()
+
+    def retire_slot_dir(self, slot: int) -> None:
+        """Move a released slot aside so the next tenant never inherits terminal state."""
+        directory = self.slot_dir(slot)
+        if not directory.exists():
+            return
+        retired_root = self.fleet_dir / "retired"
+        retired_root.mkdir(exist_ok=True)
+        target = retired_root / f"slot-{slot:03d}-{int(time.time())}"
+        suffix = 1
+        while target.exists():
+            suffix += 1
+            target = retired_root / f"slot-{slot:03d}-{int(time.time())}-{suffix}"
+        shutil.move(str(directory), str(target))
+        log.info("Retired slot %s data to %s", slot, target)
 
     def stop_instance(self, account_id: str) -> None:
         with self.lock:
@@ -297,15 +333,20 @@ class Fleet:
             return None
         return None
 
+    def _error_assignment(self, account_id: str, error: str, backoff: bool = True) -> dict[str, Any]:
+        if backoff:
+            until = time.time() + int(self.cfg.get("error_backoff_seconds", 300))
+            self._error_backoff[account_id] = (until, error)
+        return {"account_id": account_id, "status": "error", "error": error[:900]}
+
     def provision(self, account: dict[str, Any]) -> dict[str, Any]:
         account_id = canonical_account_id(account["account_id"])
+        backed_off = self._error_backoff.get(account_id)
+        if backed_off and backed_off[0] > time.time():
+            return {"account_id": account_id, "status": "error", "error": backed_off[1]}
         required = [account.get("account_number"), account.get("password"), account.get("server")]
         if not all(required):
-            return {
-                "account_id": account_id,
-                "status": "error",
-                "error": "Missing MT5 account number, password or server",
-            }
+            return self._error_assignment(account_id, "Missing MT5 account number, password or server")
 
         with self.lock:
             item = self.state.setdefault("accounts", {}).get(account_id)
@@ -323,12 +364,12 @@ class Fleet:
             self.start_bridge(slot, account, token)
         except Exception as exc:
             log.exception("Provisioning failed for account %s", account_id)
-            return {"account_id": account_id, "status": "error", "error": str(exc)[:900]}
+            return self._error_assignment(account_id, str(exc))
 
         timeout = int(self.cfg["startup_timeout_seconds"])
         account_info = None
         for attempt in range(2):
-            deadline = time.time() + timeout
+            deadline = time.time() + (timeout if attempt == 0 else min(30, timeout))
             while time.time() < deadline:
                 if not self.discover_pids(slot)["bridge"]:
                     self.start_bridge(slot, account, token)
@@ -344,12 +385,12 @@ class Fleet:
             self.start_bridge(slot, account, token)
 
         if not account_info:
-            return {
-                "account_id": account_id,
-                "status": "error",
-                "error": "Bridge did not become healthy before the startup timeout",
-            }
+            return self._error_assignment(
+                account_id,
+                "Bridge did not become healthy before the startup timeout; check MT5 login/server/password and terminal logs",
+            )
 
+        self._error_backoff.pop(account_id, None)
         return {
             "account_id": account_id,
             "status": "ready",
@@ -373,8 +414,10 @@ class Fleet:
         for removed in sorted(current_ids - set(desired_by_id)):
             self.stop_instance(removed)
             with self.lock:
-                self.state.get("accounts", {}).pop(removed, None)
+                item = self.state.get("accounts", {}).pop(removed, None)
                 self._save_state()
+            if item and str(item.get("slot", "")).isdigit():
+                self.retire_slot_dir(int(item["slot"]))
 
         assignments = []
         for account_id, account in desired_by_id.items():
@@ -382,8 +425,16 @@ class Fleet:
                 assignments.append(self.provision(account))
             except Exception as exc:
                 log.exception("Unexpected provisioning failure for %s", account_id)
-                assignments.append({"account_id": account_id, "status": "error", "error": str(exc)[:900]})
-        self.post_assignments(assignments)
+                assignments.append(self._error_assignment(account_id, str(exc)))
+        pending = []
+        for item in assignments:
+            signature = json.dumps(item, sort_keys=True, default=str)
+            if self._reported_signatures.get(str(item.get("account_id"))) != signature:
+                pending.append((signature, item))
+        if pending:
+            self.post_assignments([item for _signature, item in pending])
+            for signature, item in pending:
+                self._reported_signatures[str(item.get("account_id"))] = signature
 
     def run(self) -> None:
         while True:

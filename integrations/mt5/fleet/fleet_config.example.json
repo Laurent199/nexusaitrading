@@ -1,15 +1,17 @@
 {
   "api_base": "https://api.nexusautotrading.online/api/v1",
+  "node_id": "node-1",
   "provisioning_token": "generate-a-long-random-token",
   "public_base_url": "https://mt5fleet.nexusautotrading.online",
-  "fleet_dir": "D:\NexusFleet",
-  "mt5_template_path": "C:\Program Files\MetaTrader 5",
-  "bridge_script": "D:\Nexus\integrations\mt5\python_bridge\bridge.py",
+  "fleet_dir": "D:\\NexusFleet",
+  "mt5_template_path": "C:\\Program Files\\MetaTrader 5",
+  "bridge_script": "D:\\Nexus\\integrations\\mt5\\python_bridge\\bridge.py",
   "python_executable": "python",
   "gateway_host": "127.0.0.1",
   "gateway_port": 19000,
   "first_bridge_port": 19100,
   "max_instances": 20,
   "poll_seconds": 20,
-  "startup_timeout_seconds": 90
+  "startup_timeout_seconds": 90,
+  "error_backoff_seconds": 300
 }

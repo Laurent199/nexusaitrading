@@ -11,6 +11,7 @@ param(
   [string]$InstallDir = "D:\Nexus",
   [string]$FleetDir = "D:\NexusFleet",
   [string]$ApiBase = "https://api.nexusautotrading.online/api/v1",
+  [string]$NodeId = "node-1",
   [string]$PublicBaseUrl = "https://mt5fleet.nexusautotrading.online",
   [string]$ProvisioningToken = "",
   [string]$Mt5TemplatePath = "C:\Program Files\MetaTrader 5",
@@ -28,6 +29,9 @@ function Require-Command($name, $wingetId) {
 
 Require-Command git Git.Git
 Require-Command python Python.Python.3.12
+
+# winget installs do not always update the current shell's PATH.
+$env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
 
 if (-not (Test-Path (Join-Path $Mt5TemplatePath "terminal64.exe"))) {
   throw "Install MetaTrader 5 first and set -Mt5TemplatePath. Expected $Mt5TemplatePath\terminal64.exe"
@@ -57,6 +61,7 @@ if (-not (Test-Path $configPath)) {
   }
   $config = [ordered]@{
     api_base = $ApiBase
+    node_id = $NodeId
     provisioning_token = $ProvisioningToken
     public_base_url = $PublicBaseUrl
     fleet_dir = $FleetDir
@@ -79,7 +84,7 @@ if (-not (Test-Path $configPath)) {
 # Restart on interactive logon. This intentionally uses the current user, not SYSTEM.
 $action = New-ScheduledTaskAction -Execute $venvPython -Argument "`"$fleetSource\fleet_manager.py`"" -WorkingDirectory $fleetSource
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Days 3650)
 Register-ScheduledTask -TaskName "NexusHostedMT5Fleet" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 

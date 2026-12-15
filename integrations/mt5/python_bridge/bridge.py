@@ -20,6 +20,7 @@ Endpoints:
     POST /order                      Sprint 5: token-authenticated orders
 """
 
+import hmac
 import os
 import time as _time
 from contextlib import asynccontextmanager
@@ -51,6 +52,8 @@ MT5_LOGIN = os.environ.get("MT5_LOGIN", "")
 MT5_PASSWORD = os.environ.get("MT5_TRADE_PASSWORD") or os.environ.get("MT5_PASSWORD", "")
 MT5_SERVER = os.environ.get("MT5_SERVER", "")
 MT5_PATH = os.environ.get("MT5_PATH", r"C:\Program Files\MetaTrader 5\terminal64.exe")
+MT5_PORTABLE = os.environ.get("MT5_PORTABLE", "").strip().lower() in {"1", "true", "yes"}
+MT5_INIT_TIMEOUT_MS = int(os.environ.get("MT5_INIT_TIMEOUT_MS", "60000"))
 
 TIMEFRAMES = {
     "M1": mt5.TIMEFRAME_M1,
@@ -115,22 +118,47 @@ def _server_offset_seconds() -> int:
 def _auth(authorization: str | None = Header(default=None)) -> None:
     if not BRIDGE_TOKEN:
         return
-    if authorization != f"Bearer {BRIDGE_TOKEN}":
+    if not hmac.compare_digest(authorization or "", f"Bearer {BRIDGE_TOKEN}"):
         raise HTTPException(401, "Invalid bridge token")
+
+
+def _initialize_kwargs() -> dict:
+    kwargs = {"timeout": MT5_INIT_TIMEOUT_MS}
+    if os.path.exists(MT5_PATH):
+        kwargs["path"] = MT5_PATH
+    if MT5_PORTABLE:
+        kwargs["portable"] = True
+    return kwargs
+
+
+def _mt5_initialize(kwargs: dict) -> bool:
+    """Initialize across MetaTrader5 package versions.
+
+    timeout/portable are documented by current MetaQuotes versions, but older
+    5.0.x builds accept only path/login/password/server. Fleet terminals are
+    already launched with /portable, so legacy fallback is still safe there.
+    """
+    try:
+        return bool(mt5.initialize(**kwargs))
+    except TypeError:
+        legacy = {
+            key: value
+            for key, value in kwargs.items()
+            if key in {"path", "login", "password", "server"}
+        }
+        return bool(mt5.initialize(**legacy))
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    kwargs = {}
-    if os.path.exists(MT5_PATH):
-        kwargs["path"] = MT5_PATH
+    kwargs = _initialize_kwargs()
     # Prefer attaching to the already-logged-in terminal; fall back to
     # credential login if no session exists.
-    if not mt5.initialize(**kwargs):
+    if not _mt5_initialize(kwargs):
         first_err = mt5.last_error()
         if MT5_LOGIN and MT5_PASSWORD:
             kwargs.update(login=int(MT5_LOGIN), password=MT5_PASSWORD, server=MT5_SERVER)
-            if not mt5.initialize(**kwargs):
+            if not _mt5_initialize(kwargs):
                 raise RuntimeError(f"MT5 initialize failed: attach={first_err} login={mt5.last_error()}")
         else:
             raise RuntimeError(f"MT5 initialize failed: {first_err}")
@@ -144,7 +172,7 @@ app = FastAPI(title="NEXUS MT5 Bridge", lifespan=lifespan)
 @app.get("/health")
 async def health(authorization: str | None = Header(default=None)):
     _require_mt5()
-    authorized = not BRIDGE_TOKEN or authorization == f"Bearer {BRIDGE_TOKEN}"
+    authorized = not BRIDGE_TOKEN or hmac.compare_digest(authorization or "", f"Bearer {BRIDGE_TOKEN}")
     account = mt5.account_info() if authorized else None
     term = mt5.terminal_info()
     return {
@@ -335,10 +363,9 @@ async def connect_terminal(req: ConnectRequest):
         raise HTTPException(503, f"MT5 login failed: {login_error}")
 
     mt5.shutdown()
-    kwargs = {"login": login, "password": req.password, "server": req.server or ""}
-    if os.path.exists(MT5_PATH):
-        kwargs["path"] = MT5_PATH
-    if not mt5.initialize(**kwargs):
+    kwargs = _initialize_kwargs()
+    kwargs.update(login=login, password=req.password, server=req.server or "")
+    if not _mt5_initialize(kwargs):
         raise HTTPException(503, f"MT5 login failed: {login_error}; initialize={mt5.last_error()}")
     account = mt5.account_info()
     return {"ok": True, "account": account._asdict() if account else None}

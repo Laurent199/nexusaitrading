@@ -1,0 +1,9 @@
+# Copy to C:\Users\<fleet-user>\.cloudflared\config.yml on the fleet VPS.
+# Replace <tunnel-id> with the JSON credentials filename created by:
+#   cloudflared tunnel create nexus-hosted-mt5
+tunnel: nexus-hosted-mt5
+credentials-file: C:\Users\<fleet-user>\.cloudflared\<tunnel-id>.json
+ingress:
+  - hostname: mt5fleet.nexusautotrading.online
+    service: http://127.0.0.1:19000
+  - service: http_status:404

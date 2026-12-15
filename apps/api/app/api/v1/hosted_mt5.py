@@ -7,12 +7,13 @@ hosted broker credentials or write back bridge assignments.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +25,18 @@ from app.models.trading import TradingAccount
 from app.security.broker_credentials import decrypt_credentials, encrypt_credentials
 
 router = APIRouter()
+
+
+def _node_list() -> list[str]:
+    configured = get_settings().hosted_mt5_nodes
+    nodes = [item.strip() for item in configured.split(",") if item.strip()]
+    return nodes or ["node-1"]
+
+
+def _node_for_account(account_id: uuid.UUID) -> str:
+    nodes = _node_list()
+    digest = int(hashlib.sha256(str(account_id).encode()).hexdigest(), 16)
+    return nodes[digest % len(nodes)]
 
 
 def require_fleet_token(authorization: str | None = Header(default=None)) -> None:
@@ -48,6 +61,7 @@ class HostedAccountOut(BaseModel):
 
 class FleetAssignment(BaseModel):
     account_id: uuid.UUID
+    node_id: str | None = Field(default=None, max_length=80)
     status: Literal["ready", "error"]
     bridge_url: str | None = Field(default=None, max_length=500)
     bridge_token: str | None = Field(default=None, max_length=512)
@@ -64,6 +78,7 @@ class AssignmentBatch(BaseModel):
 async def hosted_accounts(
     _: None = Depends(require_fleet_token),
     db: AsyncSession = Depends(get_db),
+    node_id: str = Query(default="node-1", max_length=80),
 ):
     """Return active hosted MT5/FTMO accounts that the fleet must reconcile.
 
@@ -80,8 +95,13 @@ async def hosted_accounts(
             TradingAccount.platform.in_(("mt5", "ftmo")),
         )
     )
+    nodes = _node_list()
+    if node_id not in nodes:
+        raise HTTPException(400, f"Unknown fleet node {node_id!r}; configured nodes: {', '.join(nodes)}")
     out: list[dict] = []
     for account, _user in rows.all():
+        if _node_for_account(account.id) != node_id:
+            continue
         try:
             credentials = decrypt_credentials(account.broker_credentials_encrypted)
         except RuntimeError:
@@ -112,6 +132,9 @@ async def write_assignments(
     skipped: list[str] = []
     now = datetime.now(timezone.utc)
     for item in body.assignments:
+        if item.node_id and item.node_id != _node_for_account(item.account_id):
+            skipped.append(str(item.account_id))
+            continue
         account = await db.get(TradingAccount, item.account_id)
         if account is None or account.hosting_mode != "hosted":
             skipped.append(str(item.account_id))

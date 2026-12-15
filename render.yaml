@@ -25,6 +25,10 @@ services:
         sync: false
       - key: BROKER_CREDENTIALS_ENCRYPTION_KEY
         sync: false
+      - key: HOSTED_MT5_PROVISIONING_TOKEN
+        sync: false
+      - key: HOSTED_MT5_NODES
+        value: node-1
       - key: BROKER_BRIDGES
         sync: false
       - key: TWELVE_DATA_API_KEY
