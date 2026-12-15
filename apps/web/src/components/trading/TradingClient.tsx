@@ -204,8 +204,6 @@ export default function TradingClient() {
   const authed = useSyncExternalStore(subscribeToToken, hasToken, () => false);
   const [activeTab, setActiveTab] = useState<TradingTab>("trading");
   const [settingsAccountId, setSettingsAccountId] = useState("");
-  const [autoTradingRunning, setAutoTradingRunning] = useState(false);
-  const [autoTradingAvailable, setAutoTradingAvailable] = useState(true);
 
   // connect form
   const [platform, setPlatform] = useState<BrokerPlatform>("mt5");
@@ -448,47 +446,6 @@ export default function TradingClient() {
     }
   };
 
-  const startAutoTrading = async () => {
-    setError(null);
-    try {
-      await api("/trading/auto-trading/start", { method: "POST" });
-      setAutoTradingRunning(true);
-      flash("Auto trading engine started");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to start auto trading");
-    }
-  };
-
-  const stopAutoTrading = async () => {
-    setError(null);
-    try {
-      await api("/trading/auto-trading/stop", { method: "POST" });
-      setAutoTradingRunning(false);
-      flash("Auto trading engine stopped");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to stop auto trading");
-    }
-  };
-
-  const checkAutoTradingStatus = async () => {
-    try {
-      const status = await api<{ running: boolean }>("/trading/auto-trading/status");
-      setAutoTradingRunning(status.running);
-      setAutoTradingAvailable(true);
-    } catch (err) {
-      // API endpoints not deployed yet - disable auto-trading buttons
-      setAutoTradingAvailable(false);
-    }
-  };
-
-  useEffect(() => {
-    if (authed) {
-      checkAutoTradingStatus();
-      const interval = setInterval(checkAutoTradingStatus, 30000);
-      return () => clearInterval(interval);
-    }
-  }, [authed]);
-
   if (!authed) {
     return (
       <div className="rounded border border-nexus-border bg-nexus-panel p-6 text-sm text-nexus-muted">
@@ -554,31 +511,12 @@ export default function TradingClient() {
           Trading
         </h1>
         <div className="flex items-center gap-2">
-          {autoTradingAvailable ? (
-            autoTradingRunning ? (
-              <button
-                onClick={stopAutoTrading}
-                className="rounded border border-bear/50 px-3 py-1 text-xs font-semibold text-bear hover:bg-bear/10"
-              >
-                STOP AUTO-TRADING
-              </button>
-            ) : (
-              <button
-                onClick={startAutoTrading}
-                className="rounded border border-bull/50 px-3 py-1 text-xs font-semibold text-bull hover:bg-bull/10"
-              >
-                START AUTO-TRADING
-              </button>
-            )
-          ) : (
-            <button
-              disabled
-              className="rounded border border-nexus-border px-3 py-1 text-xs font-semibold text-nexus-muted cursor-not-allowed"
-              title="Auto-trading API not deployed yet"
-            >
-              AUTO-TRADING (Coming Soon)
-            </button>
-          )}
+          <span
+            className="text-[10px] text-nexus-muted"
+            title="Automation runs per-account through the execution engine. Enable Auto-trade on the account below."
+          >
+            Auto-trade is enabled per account below
+          </span>
           <button
             onClick={async () => {
               setError(null);
