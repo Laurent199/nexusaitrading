@@ -71,7 +71,20 @@ def start(service, script):
     )
 
 
+def load_env():
+    env_file = API_DIR / ".env"
+    if not env_file.exists():
+        return
+    import os
+    for line in env_file.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
+
+
 def main():
+    load_env()
     log("watchdog online")
     while True:
         for name, script, pattern in SERVICES:
