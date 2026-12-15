@@ -168,3 +168,41 @@ the slot retires.
 If anything fails: restart bridge + agent + watchdog on your PC. The tunnel
 replica on your PC resumes serving within seconds. Nothing is destructive —
 the VPS can be rebuilt from scratch with this document alone.
+
+
+---
+
+## Addendum — what actually happened on node-1 (2026-12-15), corrections to the above
+
+1. **No D: drive on Contabo Cloud VPS 4** — the D: that appears is the empty DVD
+   drive. Everything lives on `C:\`: `C:\Nexus` (repo), `C:\NexusFleet` (fleet).
+   73 GB free is plenty.
+2. **Repo is `Laurent97/nexusaitrading`** — `Laurent199` is a stale duplicate.
+   The VPS clone must point at Laurent97 (`git remote set-url origin`).
+3. **cloudflared as a Windows service does not work** (service runs as SYSTEM,
+   looks for config in systemprofile, and the service registration itself
+   failed to start). Instead: scheduled task `NexusCloudflaredTunnel`,
+   interactive logon, `--config C:\Users\Administrator\.cloudflared\config.yml tunnel run`.
+   Same pattern as the fleet task.
+4. **fleet_config.json BOM crash** — PowerShell `Set-Content -Encoding UTF8`
+   writes a BOM; fixed in fleet_manager.py by reading `utf-8-sig`.
+5. **Pipeline services read config from process env, not dotenv** — watchdog now
+   loads `apps/api/.env` itself (commit after ca598d6). Without this every
+   service crash-loops with `DATABASE_URL is not set`.
+6. **ML deps + models are not in the repo** — the VPS needs
+   `pip install joblib scikit-learn lightgbm xgboost` in the api venv, and
+   `models/artifacts/` (gitignored, ~20 MB) copied from the PC via RDP
+   clipboard as a zip.
+7. **The bridge `/health` hides account info without the bearer token** —
+   `account: null` is correct for unauthenticated probes, not a bug.
+8. **venv python = launcher + child pair** — process counts are 2x what you'd
+   expect (12 processes for 6 services). Scheduled tasks tracking the launcher
+   may show `Ready` while the child keeps running. Verify by effect
+   (curl the health endpoints), not by task state.
+9. Four logon tasks on the VPS: `NexusCloudflaredTunnel`, `NexusHostedMT5Fleet`,
+   `NexusMT5Bridge`, `NexusPipelineWatchdog`.
+10. **Autologon is still required** — none of the tasks start after a reboot
+    until `Administrator` logs in interactively. Configure autologon
+    (netplwiz / registry AutologonCount) or use Contabo's VNC console to log
+    in after every reboot. Without this, a Windows-update reboot takes the
+    whole trading system down silently.
