@@ -28,13 +28,15 @@ def parse_events(raw, impacts: set[str]) -> list[dict]:
             when = datetime.fromisoformat(str(item["date"]))
         except (KeyError, TypeError, ValueError):
             continue
-        if when.tzinfo is None or str(item.get("impact", "")).lower() not in impacts:
+        wanted = {i.lower() for i in impacts}
+        if when.tzinfo is None or str(item.get("impact", "")).lower() not in wanted:
             continue
         events.append(
             {
                 "currency": str(item.get("country", "")).upper(),
                 "time": when.astimezone(timezone.utc),
                 "title": str(item.get("title", "")),
+                "impact": str(item.get("impact", "")),
             }
         )
     return events

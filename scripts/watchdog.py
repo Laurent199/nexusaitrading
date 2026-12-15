@@ -24,6 +24,7 @@ SERVICES = [
     ("predictor", "../../services/ai-engine/inference/predictor.py", "inference/predictor.py"),
     ("reconciler", "../../services/execution/reconciliation/reconcile.py", "reconciliation/reconcile.py"),
     ("guardian", "../../services/execution/guardian/guardian.py", "guardian/guardian.py"),
+    ("news-sync", "../../services/execution/news_sync.py", "execution/news_sync.py"),
 ]
 CHECK_INTERVAL = 60
 

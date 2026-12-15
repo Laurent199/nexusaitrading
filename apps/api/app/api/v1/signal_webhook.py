@@ -53,12 +53,24 @@ NEWS_BEFORE_MIN, NEWS_AFTER_MIN = 30, 30
 _news_cache: dict = {"at": 0.0, "events": None}
 
 
-async def cached_news_events():
-    import time
-    if time.time() - _news_cache["at"] > 1800 or _news_cache["events"] is None:
-        _news_cache["events"] = await news_mod.load_events(NEWS_URL, {"High"})
-        _news_cache["at"] = time.time()
-    return _news_cache["events"]
+async def db_news_events(conn) -> list[dict] | None:
+    """High-impact events from the DB (synced by the local news-sync service).
+    None when the sync is stale (>24h) so callers fail closed."""
+    freshness = await conn.fetchval("SELECT MAX(fetched_at) FROM news_events")
+    if freshness is None:
+        return None
+    if freshness.tzinfo is None:
+        freshness = freshness.replace(tzinfo=timezone.utc)
+    if (datetime.now(timezone.utc) - freshness).total_seconds() > 24 * 3600:
+        return None
+    rows = await conn.fetch(
+        "SELECT currency, title, impact, event_time FROM news_events WHERE impact = 'High'"
+    )
+    return [
+        {"currency": r["currency"], "title": r["title"], "impact": r["impact"],
+         "time": r["event_time"] if r["event_time"].tzinfo else r["event_time"].replace(tzinfo=timezone.utc)}
+        for r in rows
+    ]
 
 
 async def pg_conn():
@@ -185,7 +197,7 @@ async def _execute_signal(token: str, body: SignalIn, db: AsyncSession = Depends
             if float(pnl) <= -(equity * float(settings_row.max_daily_loss_percent) / 100.0):
                 raise HTTPException(429, "daily loss limit reached - trading paused until tomorrow")
 
-        events = await cached_news_events()
+        events = await db_news_events(conn)
         if events is None:
             raise HTTPException(503, "news calendar unavailable - refusing to trade blind")
         event = news_mod.blackout_event(symbol_db, datetime.now(timezone.utc), events, NEWS_BEFORE_MIN, NEWS_AFTER_MIN)
