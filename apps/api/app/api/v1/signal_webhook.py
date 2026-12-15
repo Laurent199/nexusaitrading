@@ -44,6 +44,7 @@ from execution.signal_executor.executor import (  # noqa: E402
 )
 from execution.signal_executor import news as news_mod  # noqa: E402
 from execution.gateway.gateway import dispatch_market_order  # noqa: E402
+from execution import alerter  # noqa: E402
 
 router = APIRouter()
 
@@ -243,6 +244,7 @@ async def execute_signal(token: str, body: SignalIn, db: AsyncSession = Depends(
                 """,
                 uuid.uuid4(), order_id, result.price, float(sl), float(tp),
             )
+            alerter.send(f"NEXUS signal filled: {direction} {volume} {symbol_db} @ {result.price} SL {sl:.2f} TP {tp:.2f}")
             return {
                 "status": "filled", "symbol": symbol_db, "direction": direction,
                 "volume": volume, "entry": result.price, "sl": sl, "tp": tp,

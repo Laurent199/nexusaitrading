@@ -383,6 +383,29 @@ async def close_position(ticket: int):
     return _send_market(pos.symbol, side, pos.volume, position=pos.ticket)
 
 
+@app.post("/modify/{ticket}", dependencies=[Depends(_auth)])
+async def modify_position(ticket: int, sl: float | None = None, tp: float | None = None):
+    """Attach or update SL/TP on an open position (TRADE_ACTION_SLTP)."""
+    _require_mt5()
+    positions = mt5.positions_get(ticket=ticket)
+    if not positions:
+        raise HTTPException(404, f"Position {ticket} not found")
+    pos = positions[0]
+    request = {
+        "action": mt5.TRADE_ACTION_SLTP,
+        "position": pos.ticket,
+        "symbol": pos.symbol,
+        "sl": float(sl if sl is not None else pos.sl),
+        "tp": float(tp if tp is not None else pos.tp),
+    }
+    result = mt5.order_send(request)
+    if result is None:
+        raise HTTPException(502, f"modify failed: {mt5.last_error()}")
+    if result.retcode != mt5.TRADE_RETCODE_DONE:
+        raise HTTPException(502, f"modify rejected: retcode={result.retcode} {result.comment}")
+    return {"ok": True, "ticket": pos.ticket, "sl": request["sl"], "tp": request["tp"]}
+
+
 @app.get("/spec/{symbol}")
 async def spec(symbol: str):
     """Symbol trading specs needed for risk-based position sizing."""

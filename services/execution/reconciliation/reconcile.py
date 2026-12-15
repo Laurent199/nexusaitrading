@@ -36,6 +36,7 @@ if _env.exists():
 
 from app.security.broker_credentials import decrypt_credentials  # noqa: E402
 from execution.bridge_service import bridge_service  # noqa: E402
+from execution import alerter  # noqa: E402
 
 INTERVAL = int(os.environ.get("RECONCILE_INTERVAL", "60"))
 USE_GLOBAL_MT5_BRIDGE = os.environ.get("RECONCILE_USE_GLOBAL_MT5_BRIDGE", "false").lower() == "true"
@@ -158,6 +159,10 @@ async def reconcile_once(conn: asyncpg.Connection) -> list[str]:
         )
         outcomes.append(
             f"closed {row['broker_order_reference']}: pnl={metrics['profit_loss']:.2f}"
+        )
+        alerter.send(
+            f"NEXUS trade closed: ticket {row['broker_order_reference']} "
+            f"P/L {metrics['profit_loss']:+.2f}"
         )
     return outcomes
 
