@@ -78,7 +78,7 @@ def load_config() -> dict[str, Any]:
     config_path = Path(os.environ.get("NEXUS_FLEET_CONFIG", Path(__file__).with_name("fleet_config.json")))
     cfg = dict(DEFAULT_CONFIG)
     if config_path.exists():
-        cfg.update(json.loads(config_path.read_text()))
+        cfg.update(json.loads(config_path.read_text(encoding="utf-8-sig")))
     cfg["provisioning_token"] = os.environ.get(
         "HOSTED_MT5_PROVISIONING_TOKEN", cfg.get("provisioning_token", "")
     )
@@ -117,7 +117,7 @@ class Fleet:
         if not path.exists():
             return {"accounts": {}}
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
             if isinstance(data.get("accounts"), dict):
                 return data
         except Exception:
