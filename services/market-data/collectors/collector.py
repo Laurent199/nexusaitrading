@@ -201,7 +201,8 @@ async def main() -> None:
         sys.exit("DATABASE_URL is not set")
     if PROVIDER == "twelve_data" and not TD_API_KEY:
         sys.exit("TWELVE_DATA_API_KEY is not set")
-    conn = await asyncpg.connect(DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://"))
+    dsn = DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://")
+    conn = await asyncpg.connect(dsn)
     ids = await resolve_ids(conn)
     if ids["source_id"] is None:
         await conn.execute(
@@ -213,9 +214,11 @@ async def main() -> None:
     async with httpx.AsyncClient(timeout=30) as client:
         while True:
             try:
+                if conn.is_closed():
+                    conn = await asyncpg.connect(dsn)
                 await cycle(client, conn, ids)
             except Exception as e:
-                print(f"[error] {e}")
+                print(f"[error] {e}", flush=True)
             await asyncio.sleep(INTERVAL)
 
 

@@ -174,6 +174,7 @@ async def candidate_predictions(conn: asyncpg.Connection) -> list[dict]:
           AND p.direction IN ('BUY', 'SELL')
           AND p.stop_loss IS NOT NULL
           AND p.take_profit IS NOT NULL
+          AND p.target_time > NOW()
           AND i.category = ANY($3::text[])
           AND i.enabled = TRUE
           AND p.generated_at > NOW() - make_interval(mins => $1)

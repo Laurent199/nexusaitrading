@@ -175,6 +175,8 @@ async def main() -> None:
     print(f"[reconcile] every {INTERVAL}s")
     while True:
         try:
+            if conn.is_closed():
+                conn = await asyncpg.connect(_dsn())
             for line in await reconcile_once(conn):
                 print(f"[reconcile] {line}", flush=True)
         except Exception as e:  # noqa: BLE001
