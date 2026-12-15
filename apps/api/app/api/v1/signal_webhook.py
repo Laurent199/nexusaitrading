@@ -269,7 +269,7 @@ async def _execute_signal(token: str, body: SignalIn, db: AsyncSession = Depends
             return {
                 "status": "filled", "symbol": symbol_db, "direction": direction,
                 "volume": volume, "entry": result.price, "sl": sl, "tp": tp,
-                "risk_percent": eff_risk, "ticket": result.broker_ref,
+                "risk_percent": max_risk, "ticket": result.broker_ref,
             }
         await conn.execute(
             "UPDATE orders SET status='rejected', error=$2 WHERE id=$1",
