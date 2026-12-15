@@ -87,8 +87,7 @@ async def protect_account(account: dict) -> list[str]:
         if has_sl and has_tp:
             continue
         symbol = str(pos.get("symbol", ""))
-        candles_resp = await adapter.get_candles(account_id, symbol, "M15", 60)
-        rows = candles_resp.get("candles") if isinstance(candles_resp, dict) else candles_resp
+        rows = await adapter.get_historical_data(account_id, symbol, "M15", 60)
         if not rows:
             outcomes.append(f"no candles for {symbol} — cannot protect ticket {pos.get('ticket')}")
             continue

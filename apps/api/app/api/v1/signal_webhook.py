@@ -207,8 +207,7 @@ async def _execute_signal(token: str, body: SignalIn, db: AsyncSession = Depends
         sl, tp = body.stop_loss, body.take_profit
         quote = await adapter.get_quote(str(account.id), symbol_db)
         if sl is None or tp is None:
-            candles = await adapter.get_candles(str(account.id), symbol_db, "M15", 60)
-            rows = candles.get("candles") if isinstance(candles, dict) else candles
+            rows = await adapter.get_historical_data(str(account.id), symbol_db, "M15", 60)
             if not rows or len(rows) < 20:
                 raise HTTPException(422, "no SL/TP provided and not enough candles to compute ATR bracket")
             trs = []

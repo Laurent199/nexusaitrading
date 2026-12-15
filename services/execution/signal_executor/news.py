@@ -69,7 +69,8 @@ async def load_events(url: str, impacts: set[str]) -> list[dict] | None:
     if not fresh and now - _cache["tried"] >= RETRY_AFTER:
         _cache["tried"] = now
         try:
-            async with httpx.AsyncClient(timeout=10) as client:
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NexusTrading/1.0"}
+            async with httpx.AsyncClient(timeout=10, headers=headers) as client:
                 resp = await client.get(url)
                 resp.raise_for_status()
                 _cache.update(events=parse_events(resp.json(), impacts), fetched=now)

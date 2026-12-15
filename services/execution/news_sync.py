@@ -54,6 +54,7 @@ async def main():
     print("[news-sync] starting", flush=True)
     conn = None
     while True:
+        n = 0
         try:
             if conn is None or conn.is_closed():
                 dsn = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
@@ -64,7 +65,7 @@ async def main():
             print(f"[news-sync] {e}", flush=True)
             if conn is not None and conn.is_closed():
                 conn = None
-        await asyncio.sleep(INTERVAL)
+        await asyncio.sleep(INTERVAL if n else 600)  # retry in 10min when the feed failed
 
 
 if __name__ == "__main__":
