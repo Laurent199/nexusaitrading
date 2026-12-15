@@ -74,3 +74,14 @@ Brief downtime during the swap — pipeline services reconnect automatically.
   verify with `git check-ignore <path>` after any repo restructuring
 - The VPS hardening checklist in `docs/VPS_DEPLOYMENT.md` applies before
   any secrets move to a cloud machine
+
+
+## Rotation log
+
+- 2026-12-15: bridge token rotated after chat exposure (VPS bridge .env, VPS api
+  .env, DB encrypted credentials, PC master .env). Verified old token rejected.
+- 2026-12-15: fleet provisioning token rotated (Render env + VPS fleet_config.json).
+  Verified old token 401.
+- Still open: Telegram bot token (BotFather), HFM master password (at broker),
+  tunnel credentials json (requires new tunnel — plan with cutover experience),
+  TradingView webhook token (breaks alerts — coordinate).
