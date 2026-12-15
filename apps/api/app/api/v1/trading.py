@@ -302,7 +302,7 @@ def realized_pnl_shares(gross_profit: float, gross_loss: float) -> tuple[float |
     """
     total = gross_profit + gross_loss
     if total <= 0:
-        return 0.0, 0.0
+        return None, None
     return (
         round(gross_profit / total * 100.0, 1),
         round(gross_loss / total * 100.0, 1),
@@ -331,13 +331,12 @@ async def account_summary(
         "win_rate": None,
         "gross_profit": 0.0,
         "gross_loss": 0.0,
-        "win_profit_percent": 0.0,
-        "loss_percent": 0.0,
+        "win_profit_percent": None,
+        "loss_percent": None,
         "total_pnl": 0.0,
         "today_pnl": 0.0,
     }
     if account_id:
-        # Use profit_amount and loss_amount for monetary-based calculations
         row = (
             await db.execute(
                 select(
@@ -345,8 +344,14 @@ async def account_summary(
                     func.count().filter(Trade.profit_loss > 0),
                     func.count().filter(Trade.profit_loss < 0),
                     func.coalesce(func.sum(Trade.profit_loss), 0),
-                    func.coalesce(func.sum(Trade.profit_amount), 0),
-                    func.coalesce(func.sum(Trade.loss_amount), 0),
+                    func.coalesce(
+                        func.sum(case((Trade.profit_loss > 0, Trade.profit_loss), else_=0)),
+                        0,
+                    ),
+                    func.coalesce(
+                        func.sum(case((Trade.profit_loss < 0, -Trade.profit_loss), else_=0)),
+                        0,
+                    ),
                 )
                 .select_from(Trade)
                 .join(Order, Order.id == Trade.order_id)
@@ -368,7 +373,7 @@ async def account_summary(
             "closed_trades": closed,
             "wins": wins,
             "losses": losses,
-            "win_rate": round(wins / closed * 100, 2) if closed else 0.0,
+            "win_rate": round(wins / closed, 4) if closed else None,
             "gross_profit": round(gross_profit, 2),
             "gross_loss": round(gross_loss, 2),
             "win_profit_percent": win_profit_percent,
@@ -460,6 +465,12 @@ async def start_auto_trading(
     db: AsyncSession = Depends(get_db),
 ):
     """Start the automated trading engine for the user."""
+    raise HTTPException(
+        503,
+        "The in-API auto-trading engine is disabled: it does not record orders, "
+        "enforce position/daily-loss limits or size positions from broker specs. "
+        "Automated trading runs through services/execution/signal_executor.",
+    )
     from app.services.auto_trading_engine import AutoTradingEngine
 
     # Check if already running

@@ -22,9 +22,20 @@ Env:
     EXECUTOR_MAX_AGE_MIN    ignore predictions older than this (default 15)
     EXECUTOR_LOSS_COOLDOWN_MIN  pause this many minutes after N consecutive
                             losses before auto-resuming (default 60)
+    EXECUTOR_CATEGORIES     comma-separated instrument categories to trade (default "forex")
+    EXECUTOR_RISK_FLOOR     fraction of max risk used when accuracy is unproven (default 0.25)
+    EXECUTOR_RISK_FULL_EDGE accuracy lower bound above 50% that earns full risk (default 0.10)
+    EXECUTOR_LIVE_MAX_RISK_PERCENT hard per-trade risk cap on live accounts (default 0.5)
+    EXECUTOR_MAX_SPREAD_SL_RATIO skip when spread exceeds this share of the stop distance (default 0.15)
+    EXECUTOR_NEWS_BLACKOUT  skip entries around scheduled news (default true)
+    EXECUTOR_NEWS_BEFORE_MIN / EXECUTOR_NEWS_AFTER_MIN blackout window (default 30 / 30)
+    EXECUTOR_NEWS_IMPACTS   comma-separated impact levels that trigger it (default "high")
+    EXECUTOR_NEWS_FAIL_CLOSED skip entries when the calendar is unavailable (default true)
+    EXECUTOR_NEWS_URL       calendar feed URL
 """
 
 import asyncio
+import math
 import os
 import sys
 import uuid
@@ -50,6 +61,7 @@ if _env.exists():
 from app.security.broker_credentials import decrypt_credentials  # noqa: E402
 from execution.bridge_service import bridge_service  # noqa: E402
 from execution.gateway.gateway import dispatch_close, dispatch_market_order  # noqa: E402
+from execution.signal_executor import news  # noqa: E402
 
 ENABLED = os.environ.get("EXECUTOR_ENABLED", "false").lower() == "true"
 USE_GLOBAL_MT5_BRIDGE = os.environ.get("EXECUTOR_USE_GLOBAL_MT5_BRIDGE", "false").lower() == "true"
@@ -78,6 +90,25 @@ MIN_SAMPLES = int(os.environ.get("EXECUTOR_MIN_SAMPLES", "10"))
 # EXECUTOR_LOSS_COOLDOWN_MIN minutes measured from the latest loss.
 MAX_CONSEC_LOSSES = int(os.environ.get("EXECUTOR_MAX_CONSEC_LOSSES", "3"))
 LOSS_COOLDOWN_MIN = int(os.environ.get("EXECUTOR_LOSS_COOLDOWN_MIN", "60"))
+CATEGORIES = tuple(
+    s.strip() for s in os.environ.get("EXECUTOR_CATEGORIES", "forex").split(",") if s.strip()
+)
+# Risk scales from RISK_FLOOR x max risk (unproven) to full max risk once the
+# accuracy lower bound reaches 50% + RISK_FULL_EDGE.
+RISK_FLOOR = float(os.environ.get("EXECUTOR_RISK_FLOOR", "0.25"))
+RISK_FULL_EDGE = float(os.environ.get("EXECUTOR_RISK_FULL_EDGE", "0.10"))
+LIVE_MAX_RISK_PERCENT = float(os.environ.get("EXECUTOR_LIVE_MAX_RISK_PERCENT", "0.5"))
+MAX_SPREAD_SL_RATIO = float(os.environ.get("EXECUTOR_MAX_SPREAD_SL_RATIO", "0.15"))
+NEWS_BLACKOUT = os.environ.get("EXECUTOR_NEWS_BLACKOUT", "true").lower() == "true"
+NEWS_BEFORE_MIN = int(os.environ.get("EXECUTOR_NEWS_BEFORE_MIN", "30"))
+NEWS_AFTER_MIN = int(os.environ.get("EXECUTOR_NEWS_AFTER_MIN", "30"))
+NEWS_IMPACTS = {
+    s.strip().lower() for s in os.environ.get("EXECUTOR_NEWS_IMPACTS", "high").split(",") if s.strip()
+}
+NEWS_FAIL_CLOSED = os.environ.get("EXECUTOR_NEWS_FAIL_CLOSED", "true").lower() == "true"
+NEWS_URL = os.environ.get(
+    "EXECUTOR_NEWS_URL", "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+)
 
 
 def _dsn() -> str:
@@ -93,6 +124,7 @@ async def enabled_accounts(conn: asyncpg.Connection) -> list[dict]:
     query = """
         SELECT ta.id AS account_id, ta.user_id, ta.platform,
                ta.environment, ta.broker_credentials_encrypted,
+               ta.account_reference,
                es.max_risk_percent,
                es.max_daily_loss_percent, es.max_open_positions
         FROM execution_settings es
@@ -142,7 +174,7 @@ async def candidate_predictions(conn: asyncpg.Connection) -> list[dict]:
           AND p.direction IN ('BUY', 'SELL')
           AND p.stop_loss IS NOT NULL
           AND p.take_profit IS NOT NULL
-          AND i.category = 'forex'
+          AND i.category = ANY($3::text[])
           AND i.enabled = TRUE
           AND p.generated_at > NOW() - make_interval(mins => $1)
           AND (m.id IS NULL OR m.status = ANY($2::text[]))
@@ -153,6 +185,7 @@ async def candidate_predictions(conn: asyncpg.Connection) -> list[dict]:
         """,
         MAX_AGE_MIN,
         list(MODEL_STATUSES),
+        list(CATEGORIES),
     )
     return [dict(r) for r in rows]
 
@@ -200,6 +233,15 @@ def account_trading_gate(platform: str, account_info: dict | None) -> str | None
             return "MT5 terminal Algo Trading disabled or unavailable"
         if account_info.get("terminal_tradeapi_disabled") is True:
             return "MT5 terminal API trading disabled"
+    return None
+
+
+def login_mismatch(account: dict, account_info: dict | None) -> str | None:
+    """Fail closed when the terminal is logged into a different account than registered."""
+    expected = str(account.get("account_reference") or "").strip()
+    actual = str((account_info or {}).get("login") or "").strip()
+    if expected and actual and expected != actual:
+        return f"terminal is logged into account {actual}, not {expected}"
     return None
 
 
@@ -284,6 +326,75 @@ async def symbol_scores(conn: asyncpg.Connection) -> dict:
     return {(r["symbol"], r["timeframe"]): (int(r["n"]), float(r["acc"])) for r in rows}
 
 
+async def band_scores(conn: asyncpg.Connection) -> dict:
+    """Live directional accuracy per 5-point confidence band, across all symbols."""
+    rows = await conn.fetch(
+        """
+        SELECT FLOOR(GREATEST(p.probability_up, p.probability_down) * 20 + 0.000001)::int AS band,
+               COUNT(*) AS n,
+               AVG(CASE WHEN pr.directional_correct THEN 1.0 ELSE 0.0 END) AS acc
+        FROM prediction_results pr
+        JOIN predictions p ON p.id = pr.prediction_id
+        WHERE pr.directional_correct IS NOT NULL
+          AND p.direction IN ('BUY', 'SELL')
+          AND p.probability_up IS NOT NULL AND p.probability_down IS NOT NULL
+        GROUP BY 1
+        """
+    )
+    return {int(r["band"]): (int(r["n"]), float(r["acc"])) for r in rows}
+
+
+def confidence_band(probability: float) -> int:
+    return int(probability * 20 + 0.000001)
+
+
+def wilson_lower(n: int, acc: float, z: float = 1.0) -> float:
+    """Lower confidence bound on accuracy, so small samples earn little trust."""
+    if n <= 0:
+        return 0.0
+    denom = 1 + z * z / n
+    centre = acc + z * z / (2 * n)
+    margin = z * math.sqrt(acc * (1 - acc) / n + z * z / (4 * n * n))
+    return (centre - margin) / denom
+
+
+def effective_max_risk(max_risk_percent: float, environment: str | None) -> float:
+    """The account's max risk per trade, hard-capped on live accounts."""
+    if environment == "live":
+        return min(max_risk_percent, LIVE_MAX_RISK_PERCENT)
+    return max_risk_percent
+
+
+def scaled_risk_percent(
+    max_risk_percent: float, bucket: tuple[int, float], band: tuple[int, float]
+) -> float:
+    """Risk per trade scaled by measured accuracy of the pair and of the confidence band."""
+    lower = min(wilson_lower(*bucket), wilson_lower(*band))
+    edge = min(1.0, max(0.0, (lower - 0.5) / RISK_FULL_EDGE)) if RISK_FULL_EDGE > 0 else 0.0
+    return max_risk_percent * (RISK_FLOOR + (1.0 - RISK_FLOOR) * edge)
+
+
+def live_entry_gate(
+    direction: str, stop: float, target: float, quote: dict | None
+) -> tuple[float | None, str | None]:
+    """Check the live quote against the bracket and spread. Returns (entry, skip reason)."""
+    try:
+        bid, ask = float(quote["bid"]), float(quote["ask"])
+    except (KeyError, TypeError, ValueError):
+        return None, None
+    if bid <= 0 or ask < bid:
+        return None, None
+    if direction == "BUY":
+        entry, inside = ask, stop < bid and ask < target
+    else:
+        entry, inside = bid, target < bid and ask < stop
+    if not inside:
+        return None, "price has moved outside the stop-loss/take-profit bracket"
+    if ask - bid > MAX_SPREAD_SL_RATIO * abs(entry - stop):
+        return None, f"spread {ask - bid:.5f} too wide for stop distance {abs(entry - stop):.5f}"
+    return entry, None
+
+
 async def loss_pause_until(conn: asyncpg.Connection, account_id):
     """Resume time after MAX_CONSEC_LOSSES straight losses, else None."""
     rows = await conn.fetch(
@@ -352,8 +463,13 @@ async def position_size(
     sl: float,
     risk_percent: float,
     equity: float,
+    max_risk_percent: float | None = None,
 ) -> float | None:
-    """Volume so that hitting SL loses ~risk_percent of equity."""
+    """Volume so that hitting SL loses ~risk_percent of equity.
+
+    The broker's minimum lot is used only if its loss at SL stays within
+    max_risk_percent (default: risk_percent); otherwise the trade is skipped.
+    """
     spec = await adapter.get_spec(symbol)
     if not spec or not spec.get("trade_tick_size") or not spec.get("trade_tick_value"):
         return None
@@ -365,10 +481,15 @@ async def position_size(
         return None
     raw = (equity * risk_percent / 100.0) / loss_per_lot
     step = spec.get("volume_step") or 0.01
-    volume = int(raw / step) * step
-    volume = max(spec.get("volume_min") or 0.01, min(volume, spec.get("volume_max") or 100.0))
-    volume = min(volume, MAX_VOLUME)
-    return round(volume, 8) if volume >= (spec.get("volume_min") or 0.01) else None
+    volume_min = spec.get("volume_min") or 0.01
+    volume = int(raw / step + 1e-9) * step
+    if volume < volume_min:
+        cap = risk_percent if max_risk_percent is None else max_risk_percent
+        if volume_min * loss_per_lot > equity * cap / 100.0:
+            return None
+        volume = volume_min
+    volume = min(volume, spec.get("volume_max") or 100.0, MAX_VOLUME)
+    return round(volume, 8) if volume >= volume_min else None
 
 
 async def execute_prediction(
@@ -378,6 +499,8 @@ async def execute_prediction(
     busy_symbols: set[str],
     scores: dict,
     open_count: int,
+    bands: dict | None = None,
+    news_events: list[dict] | None = (),
 ) -> str:
     symbol = pred["symbol"]
     account_id = str(account["account_id"])
@@ -397,6 +520,26 @@ async def execute_prediction(
         return f"skip: confidence {p_dir:.2f} outside [{MIN_CONFIDENCE},{MAX_CONFIDENCE}]"
     if not valid_bracket(pred):
         return "skip: prediction has invalid stop-loss/take-profit bracket"
+
+    # Confidence must have earned its keep: a band with enough history that
+    # has been wrong too often is not traded at all.
+    band = (bands or {}).get(confidence_band(p_dir), (0, 0.0))
+    if band[0] >= MIN_SAMPLES and band[1] < MIN_ACCURACY:
+        return f"skip: confidence band {p_dir:.2f} acc={band[1]:.0%} n={band[0]} below gate"
+
+    if NEWS_BLACKOUT:
+        if news_events is None:
+            if NEWS_FAIL_CLOSED:
+                return "skip: news calendar unavailable"
+        else:
+            event = news.blackout_event(
+                symbol, datetime.now(timezone.utc), news_events, NEWS_BEFORE_MIN, NEWS_AFTER_MIN
+            )
+            if event:
+                return (
+                    f"skip: news blackout {event['currency']} {event['title']} "
+                    f"at {event['time']:%H:%M} UTC"
+                )
 
     if TREND_FILTER and not await trend_allows(conn, symbol, pred["timeframe"], pred["direction"]):
         return f"skip: trend filter ({pred['direction']} against EMA-50)"
@@ -423,16 +566,33 @@ async def execute_prediction(
     if open_count >= max_open:
         return f"skip: max_open_positions ({open_count}>={max_open})"
 
+    try:
+        quote = await adapter.get_quote(account_id, symbol)
+    except NotImplementedError:
+        quote = None
+    entry, reason = live_entry_gate(
+        pred["direction"], float(pred["stop_loss"]), float(pred["take_profit"]), quote
+    )
+    if reason:
+        return f"skip: {reason}"
+    if entry is None:
+        entry = float(pred["entry_reference"])
+
+    max_risk = effective_max_risk(
+        float(account.get("max_risk_percent") or 0.5), account.get("environment")
+    )
+    risk_percent = scaled_risk_percent(max_risk, (n, acc), band)
     volume = await position_size(
         adapter,
         symbol,
-        float(pred["entry_reference"]),
+        entry,
         float(pred["stop_loss"]),
-        float(account.get("max_risk_percent") or 0.5),
+        risk_percent,
         equity,
+        max_risk_percent=max_risk,
     )
     if volume is None:
-        return "skip: could not size position"
+        return f"skip: could not size position within {max_risk:.2f}% risk"
 
     order_id = uuid.uuid4()
     inst_id = await conn.fetchval("SELECT id FROM instruments WHERE symbol = $1", symbol)
@@ -497,7 +657,7 @@ async def execute_prediction(
         )
         return (
             f"FILLED {pred['direction']} {volume} {symbol} probability={p_dir:.3f} "
-            f"@ {result.price} ticket={result.broker_ref}"
+            f"risk={risk_percent:.2f}% @ {result.price} ticket={result.broker_ref}"
         )
 
     await conn.execute(
@@ -533,7 +693,9 @@ async def scan_once(conn: asyncpg.Connection) -> list[str]:
                 "live" if account.get("environment") == "live" else "practice",
             )
             account_info = await adapter.connect(account_id, credentials)
-            gate = account_trading_gate(account["platform"], account_info)
+            gate = account_trading_gate(account["platform"], account_info) or login_mismatch(
+                account, account_info
+            )
             if gate:
                 outcomes.append(f"gated: {gate} for account {account_id}")
                 continue
@@ -573,6 +735,8 @@ async def scan_once(conn: asyncpg.Connection) -> list[str]:
     }
 
     scores = await symbol_scores(conn)
+    bands = await band_scores(conn)
+    news_events = await news.load_events(NEWS_URL, NEWS_IMPACTS) if NEWS_BLACKOUT else []
 
     for account in accounts:
         account_id = str(account["account_id"])
@@ -606,6 +770,8 @@ async def scan_once(conn: asyncpg.Connection) -> list[str]:
                     busy_by_account[account_id],
                     scores,
                     open_count_by_account[account_id],
+                    bands,
+                    news_events,
                 )
                 outcomes.append(outcome)
             except Exception as e:  # noqa: BLE001
@@ -629,12 +795,13 @@ async def adverse_exit_predictions(conn: asyncpg.Connection) -> list[dict]:
           AND p.direction IN ('BUY', 'SELL')
           AND p.generated_at > NOW() - make_interval(mins => $1)
           AND (m.id IS NULL OR m.status = ANY($2::text[]))
-          AND i.category = 'forex'
+          AND i.category = ANY($3::text[])
           AND i.enabled = TRUE
         ORDER BY p.generated_at DESC
         """,
         MAX_AGE_MIN,
         list(MODEL_STATUSES),
+        list(CATEGORIES),
     )
     return [dict(row) for row in rows]
 
