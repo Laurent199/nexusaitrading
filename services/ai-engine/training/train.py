@@ -20,6 +20,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # services/ai-engine
 
+_REPO = Path(__file__).resolve().parents[3]
+_env = _REPO / "apps" / "api" / ".env"
+if _env.exists():
+    for _line in _env.read_text().splitlines():
+        _line = _line.strip()
+        if _line and not _line.startswith("#") and "=" in _line:
+            _k, _v = _line.split("=", 1)
+            os.environ.setdefault(_k.strip(), _v.strip())
+
 import asyncpg
 import joblib
 import numpy as np
@@ -31,7 +40,7 @@ from features.builder import FEATURE_COLUMNS, build_features
 ARTIFACT_DIR = Path(__file__).resolve().parents[3] / "models" / "artifacts"
 
 
-async def load_candles(dsn: str, symbol: str, timeframe: str, limit: int = 20000) -> pd.DataFrame:
+async def load_candles(dsn: str, symbol: str, timeframe: str) -> pd.DataFrame:
     conn = await asyncpg.connect(dsn.replace("postgresql+asyncpg://", "postgresql://"))
     try:
         rows = await conn.fetch(
@@ -40,11 +49,10 @@ async def load_candles(dsn: str, symbol: str, timeframe: str, limit: int = 20000
             FROM market_candles mc
             JOIN instruments i ON i.id = mc.instrument_id
             JOIN data_sources ds ON ds.id = mc.source_id
-            WHERE i.symbol = $1 AND mc.timeframe = $2 AND ds.name = 'twelve-data'
+            WHERE i.symbol = $1 AND mc.timeframe = $2 AND ds.name = 'mt5-bridge'
             ORDER BY mc.open_time ASC
-            LIMIT $3
             """,
-            symbol, timeframe, limit,
+            symbol, timeframe,
         )
     finally:
         await conn.close()
@@ -55,7 +63,7 @@ async def load_candles(dsn: str, symbol: str, timeframe: str, limit: int = 20000
     return df
 
 
-def walk_forward_scores(model_fn, X: pd.DataFrame, y: pd.Series, n_splits: int = 5):
+def walk_forward_scores(model_fn, X: pd.DataFrame, y: pd.Series, n_splits: int = 5, gap: int = 3):
     """Time-ordered expanding-window CV. Returns (accuracies, aucs)."""
     n = len(X)
     fold = n // (n_splits + 1)
@@ -65,7 +73,7 @@ def walk_forward_scores(model_fn, X: pd.DataFrame, y: pd.Series, n_splits: int =
         test_end = min(train_end + fold, n)
         if test_end <= train_end:
             break
-        Xtr, ytr = X.iloc[:train_end], y.iloc[:train_end]
+        Xtr, ytr = X.iloc[:train_end - gap], y.iloc[:train_end - gap]
         Xte, yte = X.iloc[train_end:test_end], y.iloc[train_end:test_end]
         if ytr.nunique() < 2 or yte.nunique() < 2:
             continue
@@ -87,6 +95,7 @@ async def main() -> None:
     ap.add_argument("--timeframe", default="M5")
     ap.add_argument("--horizon", type=int, default=3, help="candles ahead for label")
     ap.add_argument("--model", choices=["lgbm", "xgb", "both"], default="both")
+    ap.add_argument("--train-end", default=None, help="ISO date; final model uses only data before this (holdout stays pure)")
     args = ap.parse_args()
 
     dsn = os.environ.get("DATABASE_URL", "")
@@ -127,10 +136,16 @@ async def main() -> None:
         results[name] = {"accuracy": acc, "auc": auc, "folds": len(accs)}
         print(f"{name}: walk-forward accuracy={acc:.4f} auc={auc:.4f} ({len(accs)} folds)")
 
-    # Train final model on all data, save artifact
+    # Train final model on pre-cutoff data only, so the holdout stays pure for backtesting
     best = min(results, key=lambda k: -results[k]["accuracy"])
     final = models[best]()
-    final.fit(X, y)
+    if args.train_end:
+        cutoff = pd.Timestamp(args.train_end, tz="utc")
+        mask = pd.to_datetime(feat["open_time"]) < cutoff
+        final.fit(X[mask], y[mask])
+        print(f"final model trained on {mask.sum()} rows before {args.train_end} (holdout: {(~mask).sum()} rows)")
+    else:
+        final.fit(X, y)
 
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")

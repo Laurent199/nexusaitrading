@@ -144,6 +144,7 @@ async def main():
     ap.add_argument("--symbol", required=True)
     ap.add_argument("--timeframe", required=True)
     ap.add_argument("--since", default=None, help="only trade signals after this date (out-of-sample)")
+    ap.add_argument("--artifact", default=None, help="use this artifact file directly instead of DB lookup")
     args = ap.parse_args()
 
     dsn = os.environ.get("DATABASE_URL", "").replace("postgresql+asyncpg://", "postgresql://")
@@ -157,13 +158,17 @@ async def main():
         """
     )
     chosen = None
-    for r in rows:
-        meta = r["metadata"]
-        if isinstance(meta, str):
-            meta = json.loads(meta)
-        if meta.get("symbol") == args.symbol and meta.get("timeframe") == args.timeframe:
-            chosen = (r["artifact_uri"], meta)
-            break
+    if args.artifact:
+        art = joblib.load(args.artifact)
+        chosen = (args.artifact, {"symbol": args.symbol, "timeframe": args.timeframe, "horizon": art.get("horizon", 1)})
+    if not args.artifact:
+        for r in rows:
+            meta = r["metadata"]
+            if isinstance(meta, str):
+                meta = json.loads(meta)
+            if meta.get("symbol") == args.symbol and meta.get("timeframe") == args.timeframe:
+                chosen = (r["artifact_uri"], meta)
+                break
     if not chosen:
         print(f"no model for {args.symbol} {args.timeframe}")
         return
