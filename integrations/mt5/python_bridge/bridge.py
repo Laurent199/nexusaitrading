@@ -142,9 +142,10 @@ app = FastAPI(title="NEXUS MT5 Bridge", lifespan=lifespan)
 
 
 @app.get("/health")
-async def health():
+async def health(authorization: str | None = Header(default=None)):
     _require_mt5()
-    account = mt5.account_info()
+    authorized = not BRIDGE_TOKEN or authorization == f"Bearer {BRIDGE_TOKEN}"
+    account = mt5.account_info() if authorized else None
     term = mt5.terminal_info()
     return {
         "status": "ok",
@@ -169,7 +170,7 @@ async def health():
     }
 
 
-@app.get("/account")
+@app.get("/account", dependencies=[Depends(_auth)])
 async def account():
     """Full MT5 account state — balance, equity, margin, floating P/L."""
     _require_mt5()
@@ -426,7 +427,7 @@ async def spec(symbol: str):
     }
 
 
-@app.get("/deals/{position_id}")
+@app.get("/deals/{position_id}", dependencies=[Depends(_auth)])
 async def position_deals(position_id: int):
     """All deals for one position — entry + exit(s). Used by reconciliation."""
     _require_mt5()
@@ -457,7 +458,7 @@ async def position_deals(position_id: int):
     }
 
 
-@app.get("/deals")
+@app.get("/deals", dependencies=[Depends(_auth)])
 async def deals(hours: int = 24 * 14):
     """Recent deal history (entries + exits) for reconciliation."""
     _require_mt5()
@@ -497,7 +498,7 @@ async def deals(hours: int = 24 * 14):
     }
 
 
-@app.get("/positions")
+@app.get("/positions", dependencies=[Depends(_auth)])
 async def positions():
     _require_mt5()
     offset = _server_offset_seconds()

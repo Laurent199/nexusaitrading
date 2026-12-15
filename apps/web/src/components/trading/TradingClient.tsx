@@ -11,13 +11,17 @@ interface TradingAccount {
   account_reference: string | null;
   environment: string;
   connection_status: string;
+  hosting_mode: "self-hosted" | "hosted";
+  provisioning_status: string;
+  provisioning_error: string | null;
   created_at: string;
 }
 
 type BrokerPlatform = "mt4" | "mt5" | "ctrader" | "ibkr" | "ftmo";
+type HostingMode = "self-hosted" | "hosted";
 
 const PLATFORM_HINT: Record<BrokerPlatform, string> = {
-  mt5: "Recommended — orders run through a bridge. Leave Bridge URL empty and use the MT5 Agent below for one-click setup, or enter your own bridge address.",
+  mt5: "Recommended — choose NEXUS Cloud VPS for no local terminal, or My own PC/VPS agent to keep credentials and execution on infrastructure you control.",
   mt4: "MT4 uses an Expert Advisor pull model: attach NexusExecutor.mq4 to a chart, allow WebRequest for the NEXUS API, and enter the account bridge token.",
   ctrader: "cTrader uses the Open API bridge: run integrations/ctrader/bridge.py with your Spotware app credentials and access token, then enter this bridge URL and token.",
   ibkr: "IBKR uses TWS/IB Gateway: enable API access, run integrations/ibkr/bridge.py, then enter the Gateway address and bridge URL/token.",
@@ -175,6 +179,7 @@ export default function TradingClient() {
 
   // connect form
   const [platform, setPlatform] = useState<BrokerPlatform>("mt5");
+  const [hostingMode, setHostingMode] = useState<HostingMode>("hosted");
   const [broker, setBroker] = useState("");
   const [login, setLogin] = useState("");
   const [server, setServer] = useState("");
@@ -239,6 +244,8 @@ export default function TradingClient() {
     setTimeout(() => setNotice(null), 4000);
   };
 
+  const isMt5Family = platform === "mt5" || platform === "ftmo";
+
   const connect = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -276,6 +283,7 @@ export default function TradingClient() {
           broker_name: broker || null,
           account_reference: login || null,
           environment: env,
+          hosting_mode: isMt5Family ? hostingMode : "self-hosted",
           credentials,
         }),
       });
@@ -289,7 +297,11 @@ export default function TradingClient() {
       setBridgeUrl("");
       setBridgeToken("");
       setSymbolIds("");
-      flash(`${platform.toUpperCase()} account registered — click VERIFY to confirm its bridge session.`);
+      flash(
+        isMt5Family && hostingMode === "hosted"
+          ? `${platform.toUpperCase()} account registered — the hosted VPS fleet is provisioning it now.`
+          : `${platform.toUpperCase()} account registered — click VERIFY to confirm its bridge session.`,
+      );
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Connect failed");
@@ -721,6 +733,20 @@ export default function TradingClient() {
               <option value="ftmo">FTMO</option>
             </select>
           </div>
+          {isMt5Family && (
+            <div>
+              <label htmlFor="hosting-mode" className={labelCls}>MT5 hosting</label>
+              <select
+                id="hosting-mode"
+                value={hostingMode}
+                onChange={(event) => setHostingMode(event.target.value as HostingMode)}
+                className={inputCls}
+              >
+                <option value="hosted">NEXUS Cloud VPS — no local MT5</option>
+                <option value="self-hosted">My own PC/VPS agent</option>
+              </select>
+            </div>
+          )}
           <div>
             <label htmlFor="broker-name" className={labelCls}>Broker name</label>
             <input id="broker-name" value={broker} onChange={(e) => setBroker(e.target.value)} placeholder="Optional" className={inputCls} />
@@ -781,16 +807,18 @@ export default function TradingClient() {
               />
             </div>
           )}
-          <>
+          {(!isMt5Family || hostingMode === "self-hosted") && (
+            <>
               <div>
                 <label htmlFor="broker-bridge-url" className={labelCls}>{platform === "ftmo" ? "FTMO MT5 bridge URL" : platform === "ctrader" ? "cTrader bridge URL" : "Bridge URL (optional)"}</label>
-                <input id="broker-bridge-url" value={bridgeUrl} onChange={(e) => setBridgeUrl(e.target.value)} placeholder={platform === "ctrader" ? "https://your-ctrader.example.com" : "https://your-bridge.example.com"} required={platform === "ftmo" || platform === "ctrader"} className={inputCls} />
+                <input id="broker-bridge-url" value={bridgeUrl} onChange={(e) => setBridgeUrl(e.target.value)} placeholder={platform === "ctrader" ? "https://your-ctrader.example.com" : "https://your-bridge.example.com"} required={(platform === "ftmo" && hostingMode === "self-hosted") || platform === "ctrader"} className={inputCls} />
               </div>
               <div>
                 <label htmlFor="broker-bridge-token" className={labelCls}>{platform === "ftmo" ? "FTMO bridge token" : platform === "ctrader" ? "cTrader bridge token" : "Bridge token (optional)"}</label>
-                <input id="broker-bridge-token" type="password" autoComplete="new-password" value={bridgeToken} onChange={(e) => setBridgeToken(e.target.value)} required={platform === "ftmo" || platform === "ctrader"} className={inputCls} />
+                <input id="broker-bridge-token" type="password" autoComplete="new-password" value={bridgeToken} onChange={(e) => setBridgeToken(e.target.value)} required={(platform === "ftmo" && hostingMode === "self-hosted") || platform === "ctrader"} className={inputCls} />
               </div>
-          </>
+            </>
+          )}
           {platform === "ctrader" && (
             <div>
               <label htmlFor="ctrader-symbol-map" className={labelCls}>Symbol ID map (optional JSON)</label>
@@ -820,6 +848,11 @@ export default function TradingClient() {
           {PLATFORM_HINT[platform] ?? PLATFORM_HINT.mt5}{" "}
           Credentials are encrypted and never displayed again.
         </p>
+        {isMt5Family && hostingMode === "hosted" && (
+          <p className="mt-2 rounded border border-amber/40 bg-amber/10 p-2 text-[11px] text-amber">
+            Hosted mode authorizes NEXUS to store these encrypted broker credentials and use them to log into a dedicated MT5 terminal on the managed VPS fleet. Use the master/trading password, start with demo, and confirm your broker or prop firm allows hosted automation.
+          </p>
+        )}
         {platform === "ftmo" && (
           <p className="mt-2 text-[11px] text-nexus-muted">
             FTMO proprietary accounts use your FTMO trading login, master password, and assigned MetaTrader server.
@@ -828,7 +861,7 @@ export default function TradingClient() {
       </div>
 
       {/* One-click MT5 Agent setup */}
-      {platform === "mt5" && (
+      {platform === "mt5" && hostingMode === "self-hosted" && (
       <div className="rounded border border-bull/30 bg-bull/5 p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="text-[10px] uppercase tracking-widest text-bull">
@@ -953,6 +986,9 @@ export default function TradingClient() {
                         }`}
                       >
                         {a.connection_status}
+                        {a.hosting_mode === "hosted" && (
+                          <span className="text-nexus-muted"> · cloud {a.provisioning_status}</span>
+                        )}
                       </span>
                       <button
                         onClick={() => verify(a.id)}
@@ -968,6 +1004,9 @@ export default function TradingClient() {
                       </button>
                     </span>
                   </div>
+                  {a.provisioning_error && (
+                    <p className="mt-2 text-[11px] text-bear">Hosted provisioning error: {a.provisioning_error}</p>
+                  )}
                   {s && (
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-nexus-border/50 pt-3">
                       <label className="flex items-center gap-2 text-xs text-nexus-text">
