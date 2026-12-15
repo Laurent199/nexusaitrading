@@ -37,16 +37,14 @@ class MT5Adapter(BrokerInterface):
         bridge_url = (creds.get("bridge_url") or "").strip() or None
         bridge_token = (creds.get("bridge_token") or "").strip() or None
         
-        # Always update the session when connect is called with credentials
-        # This handles agent restarts with new tokens
+        # Always clear and update the session when connect is called
+        # This ensures fresh credentials are used on every call (handles agent restarts)
+        self._sessions.pop(str(account_id), None)
         if bridge_url or bridge_token:
             self._sessions[str(account_id)] = {
                 "base_url": bridge_url.rstrip("/") if bridge_url else None,
                 "token": bridge_token or "",
             }
-        elif bridge_url is None and bridge_token is None:
-            # Only clear if explicitly set to None (not when omitted)
-            self._sessions.pop(str(account_id), None)
         
         endpoint = self._endpoint(account_id)
         if creds.get("account_number") and creds.get("password"):
