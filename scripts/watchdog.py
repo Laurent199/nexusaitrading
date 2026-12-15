@@ -25,6 +25,7 @@ SERVICES = [
     ("reconciler", "../../services/execution/reconciliation/reconcile.py", "reconciliation/reconcile.py"),
     ("guardian", "../../services/execution/guardian/guardian.py", "guardian/guardian.py"),
     ("news-sync", "../../services/execution/news_sync.py", "execution/news_sync.py"),
+    ("executor", "../../services/execution/signal_executor/executor.py", "signal_executor/executor.py"),
 ]
 CHECK_INTERVAL = 60
 

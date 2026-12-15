@@ -60,11 +60,14 @@ if _env.exists():
 
 from app.security.broker_credentials import decrypt_credentials  # noqa: E402
 from execution.bridge_service import bridge_service  # noqa: E402
+from execution import alerter  # noqa: E402
 from execution.gateway.gateway import dispatch_close, dispatch_market_order  # noqa: E402
 from execution.signal_executor import news  # noqa: E402
 
 ENABLED = os.environ.get("EXECUTOR_ENABLED", "false").lower() == "true"
 USE_GLOBAL_MT5_BRIDGE = os.environ.get("EXECUTOR_USE_GLOBAL_MT5_BRIDGE", "false").lower() == "true"
+SHADOW = os.environ.get("EXECUTOR_SHADOW", "false").lower() == "true"
+SHADOW_TIMEOUT_HOURS = float(os.environ.get("EXECUTOR_SHADOW_TIMEOUT_HOURS", "24"))
 ACCOUNT_ALLOWLIST = tuple(
     uuid.UUID(value.strip())
     for value in os.environ.get("EXECUTOR_ACCOUNT_IDS", "").split(",")
@@ -508,6 +511,12 @@ async def execute_prediction(
     adapter = account["_adapter"]
     if symbol.upper().replace("/", "") in busy_symbols:
         return f"skip: position already open on {symbol}"
+    if SHADOW:
+        open_shadow = await conn.fetchval(
+            "SELECT 1 FROM shadow_trades WHERE symbol = $1 AND closed_at IS NULL LIMIT 1", symbol
+        )
+        if open_shadow:
+            return f"skip: shadow position already open on {symbol}"
 
     # Auto pair selection: bucket must prove itself on live evaluated signals
     n, acc = scores.get((symbol, pred["timeframe"]), (0, 0.0))
@@ -595,6 +604,23 @@ async def execute_prediction(
     if volume is None:
         return f"skip: could not size position within {max_risk:.2f}% risk"
 
+    if SHADOW:
+        await conn.execute(
+            """
+            INSERT INTO shadow_trades (id, prediction_id, symbol, timeframe, direction, volume,
+                                       entry_price, stop_loss, take_profit, confidence, risk_percent)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+            """,
+            uuid.uuid4(), pred["id"], symbol, pred["timeframe"], pred["direction"], volume,
+            entry, float(pred["stop_loss"]),
+            float(pred["take_profit"]) if pred.get("take_profit") else None,
+            p_dir, risk_percent,
+        )
+        return (
+            f"SHADOW {pred['direction']} {volume} {symbol} probability={p_dir:.3f} "
+            f"risk={risk_percent:.2f}% @ {entry}"
+        )
+
     order_id = uuid.uuid4()
     inst_id = await conn.fetchval("SELECT id FROM instruments WHERE symbol = $1", symbol)
     if inst_id is None:
@@ -671,8 +697,81 @@ async def execute_prediction(
     )
 
 
+async def update_shadow_positions(conn: asyncpg.Connection, account: dict) -> list[str]:
+    """Close open shadow trades whose SL/TP (or timeout) the live quote has hit.
+
+    Conservative fills: a BUY shadow opened at ask closes at bid, so spread
+    cost is real. If neither SL nor TP is hit the position rides until the
+    timeout, then closes at market.
+    """
+    rows = await conn.fetch(
+        "SELECT * FROM shadow_trades WHERE closed_at IS NULL ORDER BY opened_at"
+    )
+    if not rows:
+        return []
+    adapter = account["_adapter"]
+    account_id = str(account["account_id"])
+    outcomes = []
+    now = datetime.now(timezone.utc)
+    for row in rows:
+        symbol = row["symbol"]
+        try:
+            quote = await adapter.get_quote(account_id, symbol)
+            bid, ask = float(quote["bid"]), float(quote["ask"])
+        except Exception:  # noqa: BLE001
+            continue
+        is_buy = row["direction"] == "BUY"
+        px = bid if is_buy else ask  # the price we could close at right now
+        entry = float(row["entry_price"])
+        sl = float(row["stop_loss"]) if row["stop_loss"] is not None else None
+        tp = float(row["take_profit"]) if row["take_profit"] is not None else None
+
+        exit_price = None
+        reason = None
+        if is_buy:
+            if sl is not None and bid <= sl:
+                exit_price, reason = sl, "sl"
+            elif tp is not None and bid >= tp:
+                exit_price, reason = tp, "tp"
+        else:
+            if sl is not None and ask >= sl:
+                exit_price, reason = sl, "sl"
+            elif tp is not None and ask <= tp:
+                exit_price, reason = tp, "tp"
+        if exit_price is None and (now - row["opened_at"]).total_seconds() > SHADOW_TIMEOUT_HOURS * 3600:
+            exit_price, reason = px, "timeout"
+        if exit_price is None:
+            continue
+
+        spec = await adapter.get_spec(symbol)
+        if spec and spec.get("trade_tick_size") and spec.get("trade_tick_value"):
+            sign = 1.0 if is_buy else -1.0
+            pnl = sign * (exit_price - entry) / spec["trade_tick_size"] * spec["trade_tick_value"] * float(row["volume"])
+        else:
+            pnl = 0.0
+        await conn.execute(
+            """
+            UPDATE shadow_trades SET closed_at = NOW(), exit_price = $2,
+                   profit_loss = $3, exit_reason = $4
+            WHERE id = $1
+            """,
+            row["id"], exit_price, round(pnl, 4), reason,
+        )
+        outcomes.append(
+            f"SHADOW-CLOSE {row['direction']} {row['volume']} {symbol} @ {exit_price} "
+            f"pnl={pnl:+.2f} ({reason})"
+        )
+        try:
+            alerter.send(
+                f"NEXUS shadow close: {row['direction']} {symbol} pnl {pnl:+.2f} ({reason})"
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    return outcomes
+
+
 async def scan_once(conn: asyncpg.Connection) -> list[str]:
-    if not (_env_bool("TRADING_ENABLED") and os.environ.get("EXECUTION_MODE") == "automatic"):
+    if not SHADOW and not (_env_bool("TRADING_ENABLED") and os.environ.get("EXECUTION_MODE") == "automatic"):
         return ["gated: TRADING_ENABLED/EXECUTION_MODE"]
 
     configured_accounts = await enabled_accounts(conn)
@@ -734,6 +833,13 @@ async def scan_once(conn: asyncpg.Connection) -> list[str]:
     open_count_by_account = {
         account_id: len(positions) for account_id, positions in positions_by_account.items()
     }
+
+    if SHADOW:
+        for account in accounts:
+            try:
+                outcomes.extend(await update_shadow_positions(conn, account))
+            except Exception as e:  # noqa: BLE001
+                outcomes.append(f"shadow update error: {e}")
 
     scores = await symbol_scores(conn)
     bands = await band_scores(conn)
