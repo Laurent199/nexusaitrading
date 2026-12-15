@@ -34,6 +34,7 @@ from app.security.broker_credentials import decrypt_credentials  # noqa: E402
 from execution.bridge_service import bridge_service  # noqa: E402
 from execution import alerter  # noqa: E402
 
+USE_GLOBAL_MT5_BRIDGE = os.environ.get("GUARDIAN_USE_GLOBAL_MT5_BRIDGE", "false").lower() == "true"
 INTERVAL = int(os.environ.get("GUARDIAN_INTERVAL", "30"))
 ATR_SL_MULT = float(os.environ.get("GUARDIAN_SL_MULT", "1.5"))
 ATR_TP_MULT = float(os.environ.get("GUARDIAN_TP_MULT", "3.0"))
@@ -71,7 +72,10 @@ async def guarded_accounts(conn):
 async def protect_account(account: dict) -> list[str]:
     outcomes = []
     adapter = bridge_service.for_platform(account["platform"])
-    credentials = decrypt_credentials(account["broker_credentials_encrypted"])
+    if account["platform"] == "mt5" and USE_GLOBAL_MT5_BRIDGE:
+        credentials = {}
+    else:
+        credentials = decrypt_credentials(account["broker_credentials_encrypted"])
     if account["account_reference"]:
         credentials.setdefault("account_number", account["account_reference"])
     credentials.setdefault(

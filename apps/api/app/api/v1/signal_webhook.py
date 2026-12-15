@@ -13,6 +13,7 @@ Endpoints:
 """
 
 import sys
+import asyncio
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +50,10 @@ from execution import alerter  # noqa: E402
 router = APIRouter()
 
 NEWS_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+async def _none():
+    return None
+
+
 NEWS_BEFORE_MIN, NEWS_AFTER_MIN = 30, 30
 _news_cache: dict = {"at": 0.0, "events": None}
 
@@ -175,7 +180,12 @@ async def _execute_signal(token: str, body: SignalIn, db: AsyncSession = Depends
         raise HTTPException(503, f"broker gate: {mismatch}")
     equity = float(account_info["equity"])
 
-    positions = await adapter.get_positions(str(account.id))
+    need_candles = body.stop_loss is None or body.take_profit is None
+    positions, quote, rows = await asyncio.gather(
+        adapter.get_positions(str(account.id)),
+        adapter.get_quote(str(account.id), symbol_db),
+        adapter.get_historical_data(str(account.id), symbol_db, "M15", 60) if need_candles else _none(),
+    )
     if len(positions) >= max_positions:
         raise HTTPException(429, f"max open positions reached ({max_positions})")
     noslash = symbol_db.replace("/", "").upper()
@@ -205,9 +215,7 @@ async def _execute_signal(token: str, body: SignalIn, db: AsyncSession = Depends
             raise HTTPException(429, f"news blackout: {event['currency']} {event['title']} at {event['time']:%H:%M} UTC")
 
         sl, tp = body.stop_loss, body.take_profit
-        quote = await adapter.get_quote(str(account.id), symbol_db)
         if sl is None or tp is None:
-            rows = await adapter.get_historical_data(str(account.id), symbol_db, "M15", 60)
             if not rows or len(rows) < 20:
                 raise HTTPException(422, "no SL/TP provided and not enough candles to compute ATR bracket")
             trs = []
